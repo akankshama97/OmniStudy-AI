@@ -440,6 +440,7 @@ export default function App() {
             theme={theme}
             isDark={isDark}
             selectedLang={selectedLang}
+            isActive={activeTab === 'saved'}
           />
         </div>
       </main>

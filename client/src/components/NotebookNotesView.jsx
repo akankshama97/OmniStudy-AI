@@ -840,97 +840,42 @@ export default function NotebookNotesView({
     return `
       <div style="font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box; line-height: 1.65; color: #0F172A; width: 794px; max-width: 794px; margin: 0 auto; padding: 24px 28px; background: #FFFFFF;">
         
-        <!-- ── 1. TOPPER COVER HEADER (Classic Blue & Black Pen Notebook Style) ── -->
-        <!-- All rows use strict <table> to completely eliminate flexbox overlapping in html2canvas -->
-        <div class="topper-cover-header" style="background: #FFFFFF; border: 2px solid #0F172A; border-radius: 8px; padding: 16px 20px; margin-bottom: 20px; page-break-inside: avoid; break-inside: avoid;">
-          <!-- Top Branding Row -->
-          <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px; border-bottom: 1.5px solid #CBD5E1; padding-bottom: 6px;">
-            <tr>
-              <td style="vertical-align: middle; text-align: left;">
-                <span style="font-weight: 900; font-size: 13px; color: #0F172A; letter-spacing: 0.5px; font-family: monospace;">
-                  ⚡ OMNISTUDY AI • TOPPER CLASSROOM COPY
-                </span>
-              </td>
-              <td style="vertical-align: middle; text-align: right; width: 230px;">
-                <span style="font-size: 11px; font-weight: 700; color: #334155; font-family: monospace;">
-                  Platform: <strong style="color: #1E3A8A; text-decoration: underline;">Akanksha Maurya</strong>
-                </span>
-              </td>
-            </tr>
-          </table>
-
-          <!-- Metadata Row -->
-          <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; font-family: monospace;">
+        <!-- Header Banner -->
+        <div class="topper-cover-header" style="background: #FFFFFF; border: 2px solid #0F172A; border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; page-break-inside: avoid; break-inside: avoid;">
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 11px; font-family: monospace;">
             <tr>
               <td style="vertical-align: middle; text-align: left; color: #334155;">
                 <strong style="color: #0F172A;">SUBJECT:</strong> <span style="color: #1E3A8A; font-weight: bold;">${cleanSubject}</span>
                 <span style="margin: 0 6px; color: #94A3B8;">|</span>
-                <strong style="color: #0F172A;">TARGET EXAM:</strong> <span style="color: #1E3A8A; font-weight: bold;">${cleanTargetExam}</span>
+                <strong style="color: #0F172A;">EXAM:</strong> <span style="color: #1E3A8A; font-weight: bold;">${cleanTargetExam}</span>
               </td>
-              <td style="vertical-align: middle; text-align: right; width: 140px;">
-                <span style="border: 1px solid #0F172A; color: #0F172A; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 4px; display: inline-block;">
-                  VERIFIED NOTES ✓
-                </span>
+              <td style="vertical-align: middle; text-align: right; width: 150px; color: #475569;">
+                OmniStudy AI Notes
               </td>
             </tr>
           </table>
 
-          <!-- Chapter / Lecture Title in Bold Black Pen -->
-          <h1 style="color: #0F172A; font-size: 21px; font-weight: 900; margin: 6px 0 0 0; line-height: 1.35; border-top: 1px dashed #CBD5E1; padding-top: 8px;">
+          <h1 style="color: #0F172A; font-size: 20px; font-weight: 900; margin: 4px 0 0 0; line-height: 1.35; border-top: 1px dashed #CBD5E1; padding-top: 8px;">
             ${cleanChapter}
           </h1>
         </div>
 
-        <!-- ── 2. SYLLABUS & TOPIC INDEX ── -->
-        ${concepts.length > 0 ? `
-          <div style="background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; page-break-inside: avoid; break-inside: avoid;">
-            <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px; border-bottom: 1px solid #E2E8F0; padding-bottom: 6px;">
-              <tr>
-                <td style="font-weight: 800; font-size: 12px; color: #0F172A; font-family: monospace; text-transform: uppercase;">
-                  📖 Lecture Syllabus &amp; Topic Index (${concepts.length} Topics Covering 100% Duration)
-                </td>
-                <td style="text-align: right; width: 110px;">
-                  <span style="border: 1px solid #0F172A; color: #0F172A; font-size: 10px; font-weight: bold; padding: 2px 7px; border-radius: 4px; display: inline-block;">
-                    ${concepts.length} Topics
-                  </span>
-                </td>
-              </tr>
-            </table>
-            <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11.5px;">
+        ${concepts.length > 12 ? `
+          <div style="background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; page-break-inside: avoid; break-inside: avoid;">
+            <div style="font-weight: 800; font-size: 11.5px; color: #0F172A; font-family: monospace; text-transform: uppercase; margin-bottom: 8px; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px;">
+              📖 Syllabus Index (${concepts.length} Topics)
+            </div>
+            <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px;">
               ${Array.from({ length: Math.ceil(concepts.length / 2) }).map((_, rIdx) => {
                 const c1 = concepts[rIdx * 2];
                 const c2 = concepts[rIdx * 2 + 1];
                 return `
                   <tr>
-                    <td style="width: 50%; padding: 4px 6px; vertical-align: top;">
-                      <div style="background: #FFFFFF; border: 1px solid #E2E8F0; padding: 5px 8px; border-radius: 4px;">
-                        <table style="width: 100%; border-collapse: collapse;">
-                          <tr>
-                            <td style="font-weight: 700; color: #0F172A; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                              <strong>${rIdx * 2 + 1}.</strong> ${formatNaturalMathHtml(c1.heading || `Topic ${rIdx * 2 + 1}`)}
-                            </td>
-                            <td style="font-family: monospace; color: #1E3A8A; font-size: 10.5px; font-weight: 700; width: 55px; text-align: right; white-space: nowrap;">
-                              ${c1.timestamp_start || '00:00'}
-                            </td>
-                          </tr>
-                        </table>
-                      </div>
+                    <td style="width: 50%; padding: 3px 5px; vertical-align: top;">
+                      <strong>${rIdx * 2 + 1}.</strong> ${formatNaturalMathHtml((c1.heading || `Topic ${rIdx * 2 + 1}`).replace(/^\d+[\.\:\-\s]+/, ''))}
                     </td>
-                    <td style="width: 50%; padding: 4px 6px; vertical-align: top;">
-                      ${c2 ? `
-                        <div style="background: #FFFFFF; border: 1px solid #E2E8F0; padding: 5px 8px; border-radius: 4px;">
-                          <table style="width: 100%; border-collapse: collapse;">
-                            <tr>
-                              <td style="font-weight: 700; color: #0F172A; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                <strong>${rIdx * 2 + 2}.</strong> ${formatNaturalMathHtml(c2.heading || `Topic ${rIdx * 2 + 2}`)}
-                              </td>
-                              <td style="font-family: monospace; color: #1E3A8A; font-size: 10.5px; font-weight: 700; width: 55px; text-align: right; white-space: nowrap;">
-                                ${c2.timestamp_start || '00:00'}
-                              </td>
-                            </tr>
-                          </table>
-                        </div>
-                      ` : ''}
+                    <td style="width: 50%; padding: 3px 5px; vertical-align: top;">
+                      ${c2 ? `<strong>${rIdx * 2 + 2}.</strong> ${formatNaturalMathHtml((c2.heading || `Topic ${rIdx * 2 + 2}`).replace(/^\d+[\.\:\-\s]+/, ''))}` : ''}
                     </td>
                   </tr>
                 `;
@@ -939,33 +884,18 @@ export default function NotebookNotesView({
           </div>
         ` : ''}
 
-        <!-- ── 3. CORE LECTURE OVERVIEW & HIGH-YIELD TAKEAWAYS ── -->
-        ${(n.overview || (n.quickSummary && n.quickSummary.length > 0)) ? `
-          <div style="background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; page-break-inside: avoid; break-inside: avoid;">
-            <div style="font-weight: 900; font-size: 12.5px; color: #0F172A; margin-bottom: 8px; font-family: monospace; text-transform: uppercase;">
-              📌 Core Chapter Summary &amp; High-Yield Takeaways
+        ${n.overview ? `
+          <div style="background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 12px 16px; margin-bottom: 18px; page-break-inside: avoid; break-inside: avoid;">
+            <div style="font-weight: 900; font-size: 12px; color: #0F172A; margin-bottom: 6px; font-family: monospace; text-transform: uppercase;">
+              📌 Overview
             </div>
-            ${n.overview ? `
-              <p style="font-size: 13px; color: #1E3A8A; line-height: 1.65; margin: 0 0 10px 0; background: #FFFFFF; border: 1px solid #CBD5E1; padding: 10px 12px; border-radius: 6px;">
-                ${formatNaturalMathHtml(n.overview)}
-              </p>
-            ` : ''}
-            ${n.quickSummary && n.quickSummary.length > 0 ? `
-              <ul style="margin: 0; padding-left: 20px; font-size: 12.5px; color: #1E3A8A; line-height: 1.65;">
-                ${n.quickSummary.map(s => `<li style="margin-bottom: 4px; font-weight: 600;">${formatNaturalMathHtml(s)}</li>`).join('')}
-              </ul>
-            ` : ''}
+            <p style="font-size: 12.5px; color: #1E3A8A; line-height: 1.65; margin: 0;">
+              ${formatNaturalMathHtml(n.overview)}
+            </p>
           </div>
         ` : ''}
 
-        <!-- ── 4. COMPLETE LECTURE CONCEPTS & DERIVATIONS (Classic Blue & Black Pen) ── -->
         ${concepts.length > 0 ? `
-          <div style="margin-bottom: 14px; border-left: 4px solid #0F172A; padding-left: 10px;">
-            <h2 style="color: #0F172A; font-size: 17px; font-weight: 900; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">
-              ✍️ COMPLETE LECTURE CONCEPTS &amp; BLACKBOARD DERIVATIONS
-            </h2>
-          </div>
-
           ${concepts.map((c, idx) => {
             const showUnitDivider = Boolean(
               c.unitNumber &&
@@ -974,58 +904,48 @@ export default function NotebookNotesView({
             const unitTitleFromList = n.units && Array.isArray(n.units)
               ? n.units.find(u => Number(u.unitNumber) === Number(c.unitNumber))?.unitTitle
               : `Unit ${c.unitNumber} Syllabus`;
+            const cleanHead = (c.heading || `Concept ${idx + 1}`).replace(/^\d+[\.\:\-\s]+/, '').trim();
+            const showSub = c.subheading && !c.questionText && c.subheading.trim().toLowerCase() !== cleanHead.toLowerCase();
 
             return `
             ${showUnitDivider ? `
-              <div class="unit-divider-banner" style="background: #F8FAFC; border-left: 5px solid #0F172A; border: 1px solid #CBD5E1; border-left-width: 5px; border-radius: 6px; padding: 10px 16px; margin: 22px 0 14px 0; page-break-inside: avoid; break-inside: avoid;">
-                <div style="font-size: 10.5px; font-weight: 800; color: #0F172A; text-transform: uppercase; font-family: monospace; letter-spacing: 0.5px;">
-                  SUBJECT MODULE • UNIT ${c.unitNumber}
+              <div class="unit-divider-banner" style="background: #F8FAFC; border-left: 5px solid #0F172A; border: 1px solid #CBD5E1; border-left-width: 5px; border-radius: 6px; padding: 10px 14px; margin: 18px 0 12px 0; page-break-inside: avoid; break-inside: avoid;">
+                <div style="font-size: 10px; font-weight: 800; color: #0F172A; text-transform: uppercase; font-family: monospace;">
+                  UNIT ${c.unitNumber}
                 </div>
-                <div style="font-size: 15px; font-weight: 900; color: #1E3A8A; margin-top: 2px;">
+                <div style="font-size: 14.5px; font-weight: 900; color: #1E3A8A; margin-top: 2px;">
                   ${formatNaturalMathHtml(unitTitleFromList || `Unit ${c.unitNumber}`)}
                 </div>
               </div>
             ` : ''}
 
-            <div class="concept-block" style="background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 16px 20px; margin-bottom: 20px; page-break-inside: avoid; break-inside: avoid;">
-              
-              <!-- Concept Header Row (Immune to Overlapping via Table) -->
-              <table style="width: 100%; border-collapse: collapse; border-bottom: 1.5px solid #E2E8F0; padding-bottom: 6px; margin-bottom: 8px;">
+            <div class="concept-block" style="background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; page-break-inside: avoid; break-inside: avoid;">
+              <table style="width: 100%; border-collapse: collapse; border-bottom: 2px solid #0F172A; padding-bottom: 5px; margin-bottom: 8px;">
                 <tr>
                   <td style="vertical-align: middle; text-align: left;">
-                    <span style="background: #0F172A; color: #FFFFFF; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 4px; font-family: monospace; display: inline-block; margin-right: 6px;">
-                      TOPIC #${idx + 1}
-                    </span>
-                    <span style="color: #1E3A8A; font-size: 11px; font-weight: 700; font-family: monospace;">
-                      ⏱️ [${c.timestamp_start || '00:00'} - ${c.timestamp_end || 'End'}]
-                    </span>
+                    <h3 style="color: #0F172A; font-size: 16px; font-weight: 900; margin: 0; line-height: 1.35;">
+                      ${idx + 1}. ${formatNaturalMathHtml(cleanHead)}
+                    </h3>
                   </td>
-                  <td style="vertical-align: middle; text-align: right; width: 120px; font-size: 11px; font-weight: 700; color: #0F172A; font-family: monospace;">
-                    Verified Topic ✓
+                  <td style="vertical-align: middle; text-align: right; width: 120px; font-size: 10.5px; font-weight: 700; color: #1E3A8A; font-family: monospace; white-space: nowrap;">
+                    [${c.timestamp_start || '00:00'}${c.timestamp_end ? ` - ${c.timestamp_end}` : ''}]
                   </td>
                 </tr>
               </table>
 
-              <!-- Topic Heading in Deep Black Pen with Blue Underline -->
-              <h3 style="color: #0F172A; font-size: 17px; font-weight: 900; margin: 0 0 4px 0; line-height: 1.35; border-bottom: 2px solid #0F172A; padding-bottom: 4px;">
-                ${idx + 1}. ${formatNaturalMathHtml((c.heading || `Concept ${idx + 1}`).replace(/^\d+[\.\:\-\s]+/, ''))}
-              </h3>
-
-              <!-- Question Statement (for Solved PYQ Paper) or Subheading -->
               ${c.questionText ? `
-                <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 10px; margin: 8px 0; font-size: 12px; color: #1E3A8A; font-weight: 700;">
-                  📝 Question ${c.questionNumber ? `(${formatNaturalMathHtml(c.questionNumber)})` : ''} ${c.marks ? `[${formatNaturalMathHtml(c.marks)}]` : ''}: ${formatNaturalMathHtml(c.questionText)}
+                <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 10px; margin: 6px 0 8px 0; font-size: 12.5px; color: #1E3A8A; font-weight: 700;">
+                  Q${c.questionNumber ? ` (${formatNaturalMathHtml(c.questionNumber)})` : ''} ${c.marks ? `[${formatNaturalMathHtml(c.marks)}]` : ''}: ${formatNaturalMathHtml(c.questionText)}
                 </div>
-              ` : (c.subheading ? `
-                <div style="font-size: 12px; color: #475569; font-style: italic; margin-bottom: 8px;">
-                  ▶ ${formatNaturalMathHtml(c.subheading)}
+              ` : (showSub ? `
+                <div style="font-size: 11.5px; color: #475569; font-style: italic; margin-bottom: 6px;">
+                  ${formatNaturalMathHtml(c.subheading)}
                 </div>
               ` : '')}
 
-              <!-- Definitions (Classic Black & Blue Pen: Clean Slate Box) -->
               ${c.definitions && c.definitions.length > 0 ? `
-                <div style="background: #F8FAFC; border-left: 3.5px solid #0F172A; border-radius: 4px; padding: 8px 12px; margin: 10px 0;">
-                  <strong style="color: #0F172A; font-size: 11.5px; display: block; margin-bottom: 2px;">📌 Core Definition:</strong>
+                <div style="background: #F8FAFC; border-left: 3.5px solid #0F172A; border-radius: 4px; padding: 7px 11px; margin: 8px 0;">
+                  <strong style="color: #0F172A; font-size: 11.5px; display: block; margin-bottom: 2px;">Definition / Law:</strong>
                   ${c.definitions.map(d => `<p style="color: #1E3A8A; font-size: 12.5px; font-weight: 600; margin: 2px 0; line-height: 1.55;">${formatNaturalMathHtml(d)}</p>`).join('')}
                 </div>
               ` : ''}
@@ -1076,8 +996,8 @@ export default function NotebookNotesView({
                     📐 Blackboard Diagram: ${formatNaturalMathHtml(c.diagram.heading || 'Architecture &amp; Schematic')}
                   </div>
                   ${c.diagram.svg_or_mermaid && c.diagram.svg_or_mermaid.includes('<svg') ? `
-                    <div style="max-width: 540px; margin: 6px auto; text-align: center;">
-                      ${c.diagram.svg_or_mermaid.replace(/<svg\b([^>]*)>/, '<svg $1 style="max-width: 100%; height: auto; display: block; margin: 0 auto;">')}
+                    <div style="width: 540px; max-width: 100%; margin: 6px auto; text-align: center;">
+                      ${c.diagram.svg_or_mermaid.replace(/<svg\b([^>]*)>/, (_, attrs) => `<svg ${attrs.replace(/\b(width|height)\s*=\s*["'][^"']*["']/gi, '')} width="520" height="225" style="width: 520px; height: 225px; max-width: 100%; display: block; margin: 0 auto;">`)}
                     </div>
                   ` : ''}
                   ${c.diagram.description ? `
@@ -1241,22 +1161,8 @@ export default function NotebookNotesView({
           </div>
         ` : ''}
 
-        <!-- ── 7. OFFICIAL SIGNATURE & WATERMARK FOOTER ── -->
-        <table style="width: 100%; border-collapse: collapse; background: #0F172A; color: #FFFFFF; border-radius: 8px; margin-top: 26px; page-break-inside: avoid; break-inside: avoid;">
-          <tr>
-            <td style="vertical-align: middle; text-align: left; padding: 12px 16px;">
-              <span style="font-weight: 900; font-size: 11px; color: #93C5FD; letter-spacing: 0.5px;">⚡ OMNISTUDY AI DIGITAL NOTEBOOK</span>
-              <span style="margin: 0 6px; color: #64748B;">•</span>
-              <span style="color: #E2E8F0; font-size: 11px;">VERIFIED TOPPER CLASSROOM COPY</span>
-            </td>
-            <td style="vertical-align: middle; text-align: right; padding: 12px 16px; font-size: 11px;">
-              Platform Developed by: <strong style="color: #FFFFFF; text-decoration: underline;">Akanksha Maurya</strong>
-            </td>
-          </tr>
-        </table>
-
-        <div style="text-align: center; color: #64748B; font-size: 10px; margin-top: 8px;">
-          Generated with OmniStudy AI • Interactive Web App: https://omni-study-ai-lilac.vercel.app/
+        <div style="text-align: center; color: #64748B; font-size: 10px; margin-top: 18px; padding-top: 8px; border-top: 1px solid #E2E8F0;">
+          Generated with OmniStudy AI • Developed by Akanksha Maurya
         </div>
 
       </div>
@@ -2792,23 +2698,13 @@ export default function NotebookNotesView({
                             </span>
                             <FormattedText text={concept.questionText} />
                           </div>
-                        ) : concept.subheading && (
+                        ) : concept.subheading && concept.subheading.trim().toLowerCase() !== (concept.heading || '').replace(/^\d+[\.\:\-\s]+/, '').trim().toLowerCase() && (
                           <div className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-2 italic">
                             ▶ <FormattedText text={concept.subheading} />
                           </div>
                         )}
                       </>
                     )}
-
-                    {/* Concept Connections (Prerequisite & Next Steps in Syllabus) */}
-                    <div className="my-2.5 p-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px] font-sans flex items-center gap-2 flex-wrap text-slate-600 dark:text-slate-300">
-                      <span className="font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
-                        <Link2 className="w-3 h-3" /> Syllabus Link:
-                      </span>
-                      <span>Requires: <strong className="text-slate-700 dark:text-slate-200">{prevTopic.slice(0, 32)}</strong></span>
-                      <span className="text-slate-300 dark:text-slate-700">➔</span>
-                      <span>Leads to: <strong className="text-slate-700 dark:text-slate-200">{nextTopic.slice(0, 32)}</strong></span>
-                    </div>
 
                     {/* Red Pen Definitions */}
                     {isEditing ? (

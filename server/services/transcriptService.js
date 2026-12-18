@@ -226,6 +226,11 @@ async function fetchPlayerViaInnerTube(videoId) {
       clientName: 'IOS',
       clientVersion: '20.10.4',
       userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)'
+    },
+    {
+      clientName: 'WEB_EMBEDDED_PLAYER',
+      clientVersion: '1.20250101.01.00',
+      userAgent: DEFAULT_YT_HEADERS['User-Agent']
     }
   ];
 

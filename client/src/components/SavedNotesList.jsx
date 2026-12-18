@@ -7,7 +7,7 @@ import { fetchSavedNotes, clearAllSavedNotes, deleteSavedNote } from '../service
 import { SAMPLE_NOTES } from '../services/sampleNotes';
 import { getUI } from '../utils/i18n';
 
-export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 'system', isDark = false, selectedLang = 'Hinglish' }) {
+export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 'system', isDark = false, selectedLang = 'Hinglish', isActive = false }) {
   const { saved } = getUI(selectedLang);
   const [notes, setNotes] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -38,20 +38,46 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
     loadNotes();
   }, []);
 
+  useEffect(() => {
+    if (isActive) {
+      loadNotes();
+    }
+  }, [isActive]);
+
+  const clearLocalSavedState = (specificId = null) => {
+    try {
+      if (specificId) {
+        localStorage.removeItem(`omnistudy_edited_note_${specificId}`);
+      } else {
+        localStorage.removeItem('omnistudy_current_active_note');
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('omnistudy_edited_note_')) {
+            localStorage.removeItem(k);
+          }
+        }
+      }
+    } catch (e) {}
+  };
+
   const handleClearAll = async () => {
     setClearing(true);
     setShowClearConfirm(false);
     try {
       const res = await clearAllSavedNotes();
+      clearLocalSavedState();
+      setNotes([]);
+      setSearchQuery('');
       if (res && res.success) {
-        setNotes([]);
-        setActionMessage({ type: 'success', text: 'All saved lecture history has been cleared successfully.' });
+        setActionMessage({ type: 'success', text: res.message || 'Saved history cleared successfully.' });
       } else {
-        setActionMessage({ type: 'error', text: res?.message || 'Failed to clear notes history.' });
+        setActionMessage({ type: 'error', text: res?.error || res?.message || 'Could not clear server history.' });
       }
     } catch (err) {
-      console.error('Error clearing notes:', err);
-      setActionMessage({ type: 'error', text: 'Error connecting to server to clear history.' });
+      clearLocalSavedState();
+      setNotes([]);
+      setSearchQuery('');
+      setActionMessage({ type: 'error', text: err.response?.data?.error || err.message || 'Error connecting to server while clearing history.' });
     } finally {
       setClearing(false);
       setTimeout(() => setActionMessage(null), 4000);
@@ -59,26 +85,22 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
   };
 
   const handleDeleteSingle = async (e, noteItem) => {
-    e.stopPropagation(); // Stop opening note
+    e.stopPropagation();
     const idToDelete = noteItem._id || noteItem.id || noteItem.videoId;
     if (!idToDelete) return;
-
-    if (!window.confirm(`Are you sure you want to delete "${noteItem.title || 'this note'}"?`)) {
-      return;
-    }
 
     setDeletingId(idToDelete);
     try {
       const res = await deleteSavedNote(idToDelete);
       if (res && res.success) {
+        clearLocalSavedState(noteItem.videoId || idToDelete);
         setNotes(prev => prev.filter(n => (n._id || n.id || n.videoId) !== idToDelete));
-        setActionMessage({ type: 'success', text: `Note deleted successfully.` });
+        setActionMessage({ type: 'success', text: 'Note deleted successfully.' });
       } else {
-        setActionMessage({ type: 'error', text: res?.message || 'Failed to delete note.' });
+        setActionMessage({ type: 'error', text: res?.error || res?.message || 'Failed to delete note.' });
       }
     } catch (err) {
-      console.error('Error deleting note:', err);
-      setActionMessage({ type: 'error', text: 'Failed to delete note.' });
+      setActionMessage({ type: 'error', text: err.response?.data?.error || 'Failed to delete note.' });
     } finally {
       setDeletingId(null);
       setTimeout(() => setActionMessage(null), 3000);
@@ -312,7 +334,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                         onClick={(e) => handleDeleteSingle(e, noteItem)}
                         disabled={isDeleting}
                         title="Delete this note"
-                        className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
                       >
                         <Trash2 className={`w-3.5 h-3.5 ${isDeleting ? 'animate-spin' : ''}`} />
                       </button>

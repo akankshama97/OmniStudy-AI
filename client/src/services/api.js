@@ -47,13 +47,18 @@ export const processYouTubeVideo = async (videoUrl, language = 'Hinglish', selec
 };
 
 export const fetchSavedNotes = async () => {
-  const response = await api.get('/youtube/notes');
+  const response = await api.get('/youtube/notes', { params: { t: Date.now() } });
   return response.data;
 };
 
 export const clearAllSavedNotes = async () => {
-  const response = await api.delete('/youtube/notes');
-  return response.data;
+  try {
+    const response = await api.delete('/youtube/notes');
+    return response.data;
+  } catch (err) {
+    const fallback = await api.post('/youtube/notes/clear');
+    return fallback.data;
+  }
 };
 
 export const deleteSavedNote = async (id) => {

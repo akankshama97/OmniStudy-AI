@@ -1,5 +1,5 @@
 import { extractVideoId, extractPlaylistId, fetchPlaylistDetails, getVideoDetails, getTranscript } from '../services/transcriptService.js';
-import { generateNotesFromTranscript, translateNoteContent, generateFallbackDiagram } from '../services/geminiService.js';
+import { generateNotesFromTranscript, translateNoteContent, generateFallbackDiagram, generatePlaylistEBookContent } from '../services/geminiService.js';
 import { isMongoConnected } from '../config/db.js';
 import Note from '../models/Note.js';
 
@@ -259,6 +259,7 @@ export const translateNote = async (req, res) => {
 
 export const getSavedNotes = async (req, res) => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     let notes = [];
     if (isMongoConnected()) {
       try {
@@ -303,18 +304,17 @@ export const getNoteById = async (req, res) => {
 
 export const clearAllNotes = async (req, res) => {
   try {
-    console.log('[OmniStudy AI] Clearing all saved lecture notes history...');
-    if (isMongoConnected()) {
-      try {
-        await Note.deleteMany({});
-      } catch (dbErr) {
-        console.warn('MongoDB clear error:', dbErr.message);
-      }
-    }
+    let deletedCount = memoryNotesStore.size;
     memoryNotesStore.clear();
+
+    if (isMongoConnected()) {
+      const dbResult = await Note.deleteMany({});
+      deletedCount = (dbResult?.deletedCount || 0) + deletedCount;
+    }
 
     return res.json({
       success: true,
+      deletedCount,
       message: 'Saved lecture notes history cleared successfully.'
     });
   } catch (error) {
@@ -591,103 +591,26 @@ export async function processPlaylistIntoEBook(playlistId, playlistUrl, selected
       }
     ];
   } else {
-    // Standard 5-Unit Structure for any Subject (DSTL, OS, DBMS, General)
-    units = [
-      {
-        unitNumber: 1,
-        unitTitle: "Unit 1: Foundational Principles, Definitions & Core Models",
-        overview: `Unit 1 covers fundamental terminology, governing laws, and baseline theoretical frameworks for ${cleanTitle}.`,
-        keyConcepts: [
-          {
-            unitNumber: 1,
-            heading: `${cleanTitle} - Core Conceptual Foundations`,
-            subheading: "Baseline mathematical and architectural definitions",
-            definitions: [`Fundamental governing principles of ${cleanTitle} as established by educators.`],
-            points: [
-              "Primary terminology and boundary conditions.",
-              "Detailed classroom blackboard derivations.",
-              "Practical real-world engineering applications."
-            ],
-            diagram: generateFallbackDiagram("Core Conceptual Foundations", "Engineering"),
-            formulas: []
-          }
-        ],
-        formulas: [],
-        pyqs: [{ examName: "AKTU B.Tech", year: "2023-24", marks: "10 Marks (Section C)", question: `Explain the fundamental concept of ${cleanTitle} Unit 1 with a neat diagram.`, correctAnswer: "Core definition and step-by-step derivation.", solution: "Detailed model solution..." }]
-      },
-      {
-        unitNumber: 2,
-        unitTitle: "Unit 2: Mathematical Formulations, Algorithms & Derivations",
-        overview: `Unit 2 delves into operational algorithms, mathematical transformations, and analytical methods.`,
-        keyConcepts: [
-          {
-            unitNumber: 2,
-            heading: "Core Algorithmic & Analytical Working",
-            subheading: "Step-by-step procedural operations and derivations",
-            definitions: ["Governing mathematical laws and operational transformation steps."],
-            points: ["Execution logic and algorithmic complexity.", "Worked numerical calculations with boundary parameters."],
-            diagram: generateFallbackDiagram("Algorithmic Working", "Engineering"),
-            formulas: []
-          }
-        ],
-        formulas: [],
-        pyqs: [{ examName: "AKTU B.Tech", year: "2022-23", marks: "10 Marks (Section C)", question: "Derive the mathematical formulation and explain the procedural algorithm.", correctAnswer: "Step-by-step mathematical working.", solution: "Detailed model answer..." }]
-      },
-      {
-        unitNumber: 3,
-        unitTitle: "Unit 3: Structural Architecture, System Modules & Control Logic",
-        overview: `Unit 3 focuses on internal module organization, control systems, and structural interconnects.`,
-        keyConcepts: [
-          {
-            unitNumber: 3,
-            heading: "System Architecture & Modular Interconnects",
-            subheading: "Hardware organization and sequencing mechanisms",
-            definitions: ["Structural organization coordinating subsystem interactions."],
-            points: ["Subsystem communication protocols and timing diagrams.", "Control sequence generation and state transitions."],
-            diagram: generateFallbackDiagram("System Architecture", "Engineering"),
-            formulas: []
-          }
-        ],
-        formulas: [],
-        pyqs: [{ examName: "AKTU B.Tech", year: "2021-22", marks: "10 Marks (Section C)", question: "Draw the complete architecture block diagram and explain each block.", correctAnswer: "Neat block diagram and functional descriptions.", solution: "Step-by-step breakdown..." }]
-      },
-      {
-        unitNumber: 4,
-        unitTitle: "Unit 4: Advanced Optimizations, Memory & Performance Analysis",
-        overview: `Unit 4 explores optimization techniques, storage hierarchies, and efficiency bottlenecks.`,
-        keyConcepts: [
-          {
-            unitNumber: 4,
-            heading: "Optimization Techniques & Performance Metrics",
-            subheading: "Efficiency maximization and trade-off analysis",
-            definitions: ["Quantitative models evaluating system throughput and resource utilization."],
-            points: ["Performance bottleneck identification.", "Design trade-offs between speed, complexity, and resource footprint."],
-            diagram: generateFallbackDiagram("Optimization Models", "Engineering"),
-            formulas: []
-          }
-        ],
-        formulas: [],
-        pyqs: [{ examName: "AKTU B.Tech", year: "2023-24", marks: "10 Marks (Section C)", question: "Explain the optimization techniques and performance trade-offs.", correctAnswer: "Mathematical performance comparison.", solution: "Step-by-step model answer..." }]
-      },
-      {
-        unitNumber: 5,
-        unitTitle: "Unit 5: Integration, Advanced Protocols & Practical Applications",
-        overview: `Unit 5 unifies the curriculum with external interfaces, communication protocols, and industrial case studies.`,
-        keyConcepts: [
-          {
-            unitNumber: 5,
-            heading: "Interface Standards, Protocols & Case Studies",
-            subheading: "Practical deployment and end-to-end integration",
-            definitions: ["Standardized communication interfaces and peripheral coordination protocols."],
-            points: ["Handshaking mechanisms and asynchronous bus transfers.", "Real-world engineering case studies and university exam questions."],
-            diagram: generateFallbackDiagram("Interface Standards", "Engineering"),
-            formulas: []
-          }
-        ],
-        formulas: [],
-        pyqs: [{ examName: "AKTU B.Tech", year: "2022-23", marks: "10 Marks (Section C)", question: "Explain external interface standards and asynchronous communication protocols.", correctAnswer: "Timing diagram and protocol handshaking sequence.", solution: "Detailed solution..." }]
-      }
-    ];
+    const videoTitles = Array.isArray(playlistDetails.videos)
+      ? playlistDetails.videos.map(v => v.title || v).filter(Boolean)
+      : [];
+    const aiEbook = await generatePlaylistEBookContent({
+      playlistTitle: title,
+      videoTitles,
+      selectedExam,
+      language
+    });
+    return {
+      ...aiEbook,
+      videoId: `playlist_${playlistId}`,
+      videoUrl: playlistUrl,
+      isPlaylist: true,
+      isEBook: true,
+      playlistId,
+      channelTitle: playlistDetails.channelName || 'YouTube Educator',
+      language,
+      createdAt: new Date()
+    };
   }
 
   // Combine all concepts, formulas and PYQs

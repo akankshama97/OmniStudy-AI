@@ -81,9 +81,11 @@ export default function PYQFormulaHub({
     if (!file) return;
     setPdfError(null);
 
-    const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-    if (!allowed.includes(file.type)) {
-      setPdfError('Unsupported file format. Please upload a PDF (.pdf) or exam paper image (.png, .jpg, .webp).');
+    const ext = (file.name || '').toLowerCase().split('.').pop();
+    const allowedMimes = ['application/pdf', 'application/x-pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+    const allowedExts = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
+    if (!allowedMimes.includes((file.type || '').toLowerCase()) && !allowedExts.includes(ext)) {
+      setPdfError('Unsupported file format. Please upload a PDF (.pdf) or image (.png, .jpg, .webp).');
       return;
     }
 
@@ -92,12 +94,16 @@ export default function PYQFormulaHub({
       return;
     }
 
+    const inferredMime = file.type && allowedMimes.includes(file.type.toLowerCase())
+      ? (file.type === 'application/x-pdf' ? 'application/pdf' : file.type)
+      : (ext === 'pdf' ? 'application/pdf' : `image/${ext === 'jpg' ? 'jpeg' : ext}`);
+
     const reader = new FileReader();
     reader.onload = () => {
       setSelectedFile({
         name: file.name,
         size: file.size,
-        mimeType: file.type || 'application/pdf',
+        mimeType: inferredMime,
         base64: reader.result
       });
     };
@@ -110,7 +116,7 @@ export default function PYQFormulaHub({
   const handleSolveUploadedPaper = async (e) => {
     if (e) e.preventDefault();
     if (!selectedFile) {
-      setPdfError('Please select or drop a PYQ Question Paper PDF or image first.');
+      setPdfError('Please select or drop a Question Paper PDF or image first.');
       return;
     }
 
@@ -126,13 +132,14 @@ export default function PYQFormulaHub({
         language: pdfSolutionLang
       });
 
-      if (res?.success && res?.note) {
+      if (res?.success && res?.note && Array.isArray(res.note.keyConcepts) && res.note.keyConcepts.length > 0) {
         setSolvedPaper(res.note);
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
       throw new Error(res?.error || 'Failed to generate handwritten solutions for this paper.');
     } catch (err) {
-      const errMsg = err.response?.data?.error || err.message || 'Could not process the uploaded PYQ paper.';
+      const errMsg = err.response?.data?.error || err.message || 'Could not process the uploaded PDF.';
       setPdfError(errMsg);
     } finally {
       setPdfLoading(false);

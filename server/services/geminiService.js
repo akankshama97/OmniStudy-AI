@@ -135,7 +135,7 @@ export async function executeGeminiPrompt(prompt, imagePart = null, isJson = tru
         payload,
         {
           httpsAgent: ipv4HttpsAgent,
-          timeout: 120000,
+          timeout: options.timeout || 180000,
           headers: { 'Content-Type': 'application/json' }
         }
       );
@@ -789,7 +789,10 @@ export function deduplicateAndMergeConcepts(rawConcepts = [], videoTitle = '') {
     for (const p of (Array.isArray(c.points) ? c.points : [])) {
       if (!p || typeof p !== 'string') continue;
       const trimmed = p.trim();
-      if (trimmed.length < 8) continue;
+      if (trimmed.length < 12) continue;
+      const normPt = trimmed.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '');
+      const normHead = (c.heading || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '');
+      if (normPt === normHead || tokenOverlapSimilarity(c.heading || '', trimmed) >= 0.85) continue;
       const dupWithDef = uniqueDefs.some(d => tokenOverlapSimilarity(d, trimmed) >= 0.8);
       const dupWithPoint = uniquePoints.some(ep => tokenOverlapSimilarity(ep, trimmed) >= 0.8)
         || globalSeenPoints.some(gp => tokenOverlapSimilarity(gp, trimmed) >= 0.85);
@@ -1225,14 +1228,14 @@ CRITICAL QUALITY & FIDELITY RULES:
 1. STRICT LECTURE GROUNDING ("Jo lecture me ho same to same vaise notes"):
    - Capture EVERY concept, definition, intuition, reasoning ("WHY"), derivation step, analogy, numerical, or code example that the educator ACTUALLY spoke or demonstrated in this transcript segment.
    - Use the educator's exact examples, numbers, variables, and terminology. Do NOT invent outside theories or unrelated textbook fluff.
-2. DEEP & EXHAUSTIVE DETAIL:
-   - "definitions": 1 to 3 crisp formal definitions actually dictated/explained by the teacher.
-   - "points": 7 to 12 rich, thorough, step-by-step bullet points per topic. Explain HOW and WHY each step works, bold (**term**) key technical terms, and include concrete examples from the lecture.
-   - Write mathematical expressions cleanly in natural readable form (e.g., F = m * a, T(n) = 2*T(n/2) + O(n), a^2 + b^2 = c^2). Avoid broken raw LaTeX backslashes unless simple.
+2. DEEP & EXHAUSTIVE EXPLANATION (NEVER JUST HEADINGS):
+   - "definitions": 1 to 2 crisp formal definitions or laws taught by the teacher.
+   - "points": 6 to 10 substantial, self-contained teaching bullets (each 20–45 words). Explain HOW and WHY step-by-step, include concrete examples/cases/numbers from the lecture, and bold (**term**) key terms.
+   - STRICT ANTI-HEADING RULE: NEVER output short heading labels, sub-headings, or bullet fragments like "Types of Bus:" without writing the full explanation right inside the point. Every point must teach real exam-ready substance.
 3. ZERO REPETITION:
    - NEVER repeat a definition verbatim inside "points".
-   - NEVER repeat the same point or idea twice in different words.
-   - NEVER write content belonging to the other topics in the outline.
+   - NEVER repeat the heading or the same idea across bullets or topics.
+   - NEVER write content belonging to other topics outside your assigned list.
 4. FORMULAS & SOLVED EXAMPLES (STRICTLY FROM LECTURE):
    - "formulas": Include ONLY formulas/equations actually derived or stated in this segment (set [] if purely conceptual/descriptive).
    - "solved_example": Include ONLY if the teacher actually solved a numerical, derivation, or code trace in this segment, using the exact problem & values from the lecture (set null if none). Must include title, given, toFind, formula, steps (array), solution (full text), and finalAnswer.
@@ -1398,13 +1401,23 @@ export const generateNotesFromTranscript = async (
       totalDurationSec
     );
 
+    const topicCount = Math.max(1, blueprint.topics.length);
     const plannedTopics = blueprint.topics.map((t, idx) => {
-      const startSec = parseTimeToSec(t.startTime || '00:00');
+      const parsedStart = parseTimeToSec(t.startTime || '');
+      const parsedEnd = parseTimeToSec(t.endTime || '');
+      const startSec = parsedStart > 0 || idx === 0
+        ? parsedStart
+        : Math.floor((idx / topicCount) * totalDurationSec);
       const nextTopic = blueprint.topics[idx + 1];
-      let endSec = t.endTime ? parseTimeToSec(t.endTime) : (nextTopic ? parseTimeToSec(nextTopic.startTime) : totalDurationSec);
-      if (endSec <= startSec) endSec = Math.min(totalDurationSec, startSec + 300);
+      let endSec = parsedEnd > startSec
+        ? parsedEnd
+        : (nextTopic && parseTimeToSec(nextTopic.startTime) > startSec
+            ? parseTimeToSec(nextTopic.startTime)
+            : Math.min(totalDurationSec, Math.floor(((idx + 1) / topicCount) * totalDurationSec)));
+      if (endSec <= startSec) endSec = Math.min(totalDurationSec, startSec + Math.max(120, Math.floor(totalDurationSec / topicCount)));
       return {
         ...t,
+        idx,
         startSec,
         endSec,
         startTime: t.startTime || formatTime(startSec),
@@ -1415,7 +1428,6 @@ export const generateNotesFromTranscript = async (
     const allTopicHeadings = plannedTopics.map(t => `${t.heading} [${t.startTime}-${t.endTime}]`);
     console.log(`[OmniStudy AI] ✍️ Stage 2: Synthesizing ${plannedTopics.length} non-overlapping topics in detail...`);
 
-    // Group into batches of 2-3 topics per Gemini call
     const groupSize = plannedTopics.length <= 6 ? 2 : 3;
     const groups = [];
     for (let i = 0; i < plannedTopics.length; i += groupSize) {
@@ -1431,8 +1443,12 @@ export const generateNotesFromTranscript = async (
         const minStart = Math.min(...groupTopics.map(t => t.startSec));
         const maxEnd = Math.max(...groupTopics.map(t => t.endSec));
         let slice = sliceTranscriptWindow(items, chunks, minStart, maxEnd);
-        if (!slice || slice.length < 80) {
-          slice = fullTimestamped.slice(0, 35000);
+        if (!slice || slice.length < 150) {
+          const firstIdx = Math.min(...groupTopics.map(t => t.idx || 0));
+          const lastIdx = Math.max(...groupTopics.map(t => t.idx || 0)) + 1;
+          const charStart = Math.floor((firstIdx / topicCount) * fullTimestamped.length);
+          const charEnd = Math.max(charStart + 12000, Math.ceil((lastIdx / topicCount) * fullTimestamped.length));
+          slice = fullTimestamped.slice(Math.max(0, charStart - 400), Math.min(fullTimestamped.length, charEnd + 400));
         }
 
         try {
@@ -1539,7 +1555,7 @@ export const generateNotesFromTranscript = async (
     ? `TEACHER CHAPTERS FROM VIDEO:\n${videoDetails.chapterTimestamps.map(c => `- [${c.time}] ${c.title}`).join('\n')}`
     : '';
 
-  const noCaptionPrompt = `You are an expert academic professor. YouTube captions were disabled/unavailable for this video, so create clean, well-structured, non-repetitive study notes strictly based on the lecture's title, chapters, and description.
+  const noCaptionPrompt = `You are an expert academic professor. YouTube captions were unavailable for this video, so create comprehensive, textbook-grade classroom study notes covering EVERY topic and subtopic implied by the lecture's title, educator chapters, and description.
 
 Lecture Title: "${videoTitle}"
 Educator: "${videoDetails.author || 'Educator'}"
@@ -1548,41 +1564,41 @@ Duration: ${Math.round(totalDurationSec / 60)} minutes
 Language: ${langInstruction}
 ${chapterListText}
 Description:
-"${(videoDetails.description || '').slice(0, 6000)}"
+"${(videoDetails.description || '').slice(0, 8000)}"
 
-RULES:
-1. Create 5 to 8 distinct, non-overlapping concepts covering the topic/chapters logically.
-2. NEVER repeat the same topic or bullet point.
-3. For each concept include definitions, 6-8 detailed points, relevant formulas (if mathematical/scientific), teacher tips, common_mistake, and a detailed custom SVG diagram (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg> with >= 5 shapes and >= 3 labels).
-4. Also include overview, quickSummary, formulas, importantPYQs (5 questions), and mindMapNodes.
+STRICT QUALITY & ANTI-REPETITION RULES:
+1. Cover 6 to 9 distinct, logically sequenced concepts covering the full syllabus of this lecture (especially every chapter timestamp listed above).
+2. NEVER write short heading-only bullets or repeat the topic heading inside points. Every bullet inside "points" MUST be a complete, clear teaching explanation (20–45 words) with concrete examples, working steps, and intuition ("WHY" and "HOW").
+3. Include 1–2 formal definitions, 6–9 rich explanation points, relevant mathematical formulas, a solved example with step-by-step calculation when numerical/algorithmic, comparison table where applicable, and a labeled SVG diagram (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg> with >= 5 shapes and >= 3 labels).
+4. Include a clear 3-paragraph overview, 5–6 distinct quickSummary takeaways, formulas sheet, 5 exam PYQs, and mindMapNodes.
 
 Return STRICT JSON ONLY matching the note schema:
 {
-  "chapter": "Chapter Name",
-  "subject": "Subject",
+  "chapter": "Exact Chapter / Lecture Topic Name",
+  "subject": "Academic Subject",
   "targetExam": "${selectedExam}",
-  "teachingStyle": "Conceptual & Exam-Oriented",
-  "overview": "Detailed overview...",
-  "quickSummary": ["Takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"],
-  "cueColumn": ["Question 1?", "Question 2?"],
+  "teachingStyle": "Classroom Lecture & Exam Derivations",
+  "overview": "Detailed 3-paragraph lecture overview...",
+  "quickSummary": ["Takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4", "Takeaway 5"],
+  "cueColumn": ["Revision Question 1?", "Revision Question 2?"],
   "keyConcepts": [
     {
-      "heading": "1. Specific Topic",
-      "subheading": "Focus area",
+      "heading": "1. Specific Topic Name",
+      "subheading": "Specific core mechanism or scope",
       "timestamp_start": "00:00",
       "timestamp_end": "08:00",
-      "definitions": ["Definition..."],
-      "points": ["Point 1...", "Point 2...", "Point 3...", "Point 4...", "Point 5...", "Point 6..."],
+      "definitions": ["Formal definition / theorem..."],
+      "points": ["Detailed teaching point 1...", "Detailed teaching point 2...", "Detailed teaching point 3...", "Detailed teaching point 4...", "Detailed teaching point 5...", "Detailed teaching point 6..."],
       "formulas": [],
       "solved_example": null,
       "table": null,
       "diagram": {
         "heading": "Diagram Title",
-        "description": "What this diagram shows",
+        "description": "What this diagram illustrates",
         "type": "svg",
         "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>"
       },
-      "teacher_tips": ["Exam tip..."],
+      "teacher_tips": ["Exam scoring tip..."],
       "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }
     }
   ],
@@ -1593,15 +1609,47 @@ Return STRICT JSON ONLY matching the note schema:
   "commonMistakes": []
 }`;
 
-  const rawNoCap = await executeGeminiPrompt(noCaptionPrompt, null, true, { temperature: 0.35, maxOutputTokens: 24576 });
+  const rawNoCap = await executeGeminiPrompt(noCaptionPrompt, null, true, { temperature: 0.3, maxOutputTokens: 32768 });
   const parsedNoCap = cleanAndParseJSON(rawNoCap);
   parsedNoCap.transcriptAvailable = false;
   if (parsedNoCap.overview && !parsedNoCap.overview.includes('captions')) {
     parsedNoCap.overview = `[Note: YouTube captions/subtitles were unavailable for this video, so these notes were structured from the lecture title, chapters, and description.]\n\n${parsedNoCap.overview}`;
   }
+  if (Array.isArray(parsedNoCap.keyConcepts)) {
+    parsedNoCap.keyConcepts = await upgradeTrivialDiagrams(parsedNoCap.keyConcepts, parsedNoCap.subject || selectedExam);
+  }
   const healedNoCap = validateAndHealNoteSchema(parsedNoCap, videoTitle, language, selectedExam);
   return verifyNotesGroundedness(healedNoCap, healedNoCap.keyConcepts, fullText);
 };
+
+export async function generatePlaylistEBookContent({ playlistTitle, videoTitles = [], selectedExam = 'Auto-detect', language = 'Hinglish' }) {
+  const langInstruction = getLanguageInstruction(language);
+  const videoListText = videoTitles.length > 0
+    ? videoTitles.slice(0, 35).map((t, i) => `${i + 1}. ${t}`).join('\n')
+    : `Full subject playlist on "${playlistTitle}"`;
+
+  const prompt = `You are a senior university professor compiling comprehensive, exam-ready Classroom Notes for a complete YouTube Playlist.
+Playlist Title: "${playlistTitle}"
+Target Exam: ${selectedExam}
+Language: ${langInstruction}
+
+Playlist Lectures / Videos:
+${videoListText}
+
+RULES:
+1. Organize ALL key topics from the playlist videos above into 8 to 12 detailed, non-overlapping concepts with unitNumber (1..5 where applicable).
+2. NEVER write placeholder or generic template text. Every concept must contain 5-8 thorough teaching bullet points (20-40 words each), formal definitions, formulas, solved examples/tables where helpful, and labeled SVG diagrams (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>).
+3. Include a rich overview, quickSummary, formulas list, 6 importantPYQs, and mindMapNodes.
+
+Return STRICT JSON ONLY matching the note schema (title, chapter, subject, targetExam, overview, quickSummary, keyConcepts, formulas, importantPYQs, mindMapNodes, shortcutsAndTricks).`;
+
+  const raw = await executeGeminiPrompt(prompt, null, true, { temperature: 0.3, maxOutputTokens: 32768 });
+  const parsed = cleanAndParseJSON(raw);
+  if (Array.isArray(parsed.keyConcepts)) {
+    parsed.keyConcepts = await upgradeTrivialDiagrams(parsed.keyConcepts, parsed.subject || selectedExam);
+  }
+  return validateAndHealNoteSchema(parsed, `${playlistTitle} — Master Notes`, language, selectedExam);
+}
 
 function verifyNotesGroundedness(note, extractedChunks, fullText) {
   if (!note || !Array.isArray(note.keyConcepts)) return note;
@@ -1975,32 +2023,25 @@ Rules: Natural Hinglish me reply do. Har step ka WHY samjhao, formulas clean rea
 };
 
 /**
- * Solves an uploaded PYQ Question Paper PDF or Image into detailed, handwritten-copy quality solutions
- * with step-by-step derivations, formulas, exam tips, and custom SVG diagrams.
+ * 2-Stage PDF/Image Question Paper Solver:
+ * Stage 1 scans EVERY page to extract 100% of questions verbatim.
+ * Stage 2 solves questions in parallel batches of 3 with full step-by-step derivations, tables & SVG diagrams.
  */
 export const solvePYQPaperFromFile = async ({
   fileBase64,
   fileMimeType = 'application/pdf',
-  fileName = 'PYQ_Question_Paper.pdf',
+  fileName = 'Question_Paper.pdf',
   examOrUniversity = '',
   language = 'auto'
 }) => {
   if (!fileBase64 || typeof fileBase64 !== 'string') {
-    throw new Error('Uploaded PYQ file data is required.');
+    throw new Error('Uploaded PDF file data is required.');
   }
 
   const base64Data = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
   const cleanMime = fileMimeType || 'application/pdf';
   const targetExam = examOrUniversity?.trim() || 'Auto-detect from paper header';
   const isAutoLang = !language || /^(auto|same)/i.test(language.trim());
-
-  const langInstruction = isAutoLang
-    ? `CRITICAL LANGUAGE MATCHING RULE:
-- Detect the exact language in which the questions in this uploaded PDF/image are written.
-- If the question paper is in ENGLISH: write 100% of EVERYTHING (title, chapter, overview, quickSummary, headings, definitions, points, solved_example, table, teacher_tips, common_mistake, and diagram labels) in pure, clear academic ENGLISH. Do NOT use any Hindi or Hinglish words!
-- If the question paper is in HINDI (Devanagari): write 100% of EVERYTHING in clear Hindi (Devanagari script), keeping standard mathematical symbols/units clear.
-- If the question paper is in another language or bilingual: write the solution in the exact same primary language as the questions.`
-    : `${getLanguageInstruction(language)} Write ALL sections strictly in this requested language.`;
 
   const filePart = {
     inlineData: {
@@ -2009,115 +2050,222 @@ export const solvePYQPaperFromFile = async ({
     }
   };
 
-  const prompt = `You are a university gold-medalist professor writing COMPLETE, EXHAUSTIVE, EXAM-READY HANDWRITTEN COPY SOLUTIONS for EVERY SINGLE QUESTION in the attached Previous Year Question Paper (${fileName}).
+  // Stage 1: Scan EVERY page of the PDF and list EVERY question without skipping any section/sub-part
+  const scanPrompt = `You are a meticulous exam paper scanner. Read EVERY SINGLE PAGE (Page 1 through the last page) of the attached PDF/image (${fileName}).
+Target Exam / University hint: ${targetExam}
 
-Target Exam / University: ${targetExam}
-${langInstruction}
-
-CRITICAL INSTRUCTIONS:
-1. READ EVERY PAGE & EVERY QUESTION:
-   - Scan all pages of the attached question paper carefully (Section A, B, C, sub-parts (a), (b), OR/choice questions, numericals, derivations, diagrams, MCQs).
-   - Do NOT skip questions or summarize multiple questions together. Solve EVERY distinct question found in the paper in order!
-2. EXACT QUESTION FIDELITY:
-   - For each question, capture its exact question number (e.g. "Q1 (a)", "Q2", "Section B - Q3"), marks (e.g. "2 Marks", "10 Marks"), and exact question statement in "subheading" / "questionText".
-   - Set "heading" to "<Question No.> — <Core Topic Name>".
-3. TOPPER HANDWRITTEN ANSWER-SHEET DEPTH:
-   - Write each solution so a student can copy it directly into their semester/board exam answer sheet and score full marks:
-   - "definitions": Formal laws, statements, or core definitions to write at the start of the answer (1-2 crisp items).
-   - "points": 6 to 12 detailed, step-by-step solution points explaining the complete theory, derivation, algorithm trace, or proof clearly. Bold (**term**) key keywords that examiners underline.
-   - "formulas": Exact equations/formulas used in solving THIS question (clean natural math like F = m * a, AMAT = t_hit + Miss_Rate * t_penalty). Set [] if purely descriptive.
-   - "solved_example": If the question involves a numerical calculation, proof, truth table, or code dry-run, put the structured calculation here with "title", "given", "toFind", "formula", "steps" (array), "solution" (complete steps), and "finalAnswer" (boxed answer with units). Otherwise null.
-   - "table": If the question asks to differentiate/compare items or needs a truth/comparison table, include { "title": "...", "headers": [...], "rows": [[...]] }; otherwise null.
-   - "diagram": Draw a clean, detailed, exam-copy SVG diagram (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>) with >= 5 shapes (rect, circle, line, path, polygon), arrows, and non-overlapping text labels illustrating what the student should draw in the exam copy!
-   - "teacher_tips": 1-2 scoring tips (keywords/steps the examiner checks for full marks).
-   - "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }.
-4. ZERO REPETITION: Do not duplicate points across questions or repeat definitions verbatim inside points.
+Your ONLY job in this step is to extract EVERY distinct question present in the paper accurately and in order — do NOT skip sub-parts like (a), (b), (c), OR questions, numericals, or MCQs.
 
 Return STRICT JSON ONLY:
 {
-  "detectedLanguage": "English or Hindi or Hinglish (matching the uploaded paper)",
-  "title": "Solved PYQ Paper: ${fileName.replace(/\.[^.]+$/, '')}",
-  "chapter": "Paper Title / Subject Name detected from PDF",
-  "subject": "Detected Subject",
-  "targetExam": "Detected Exam/University & Year",
-  "teachingStyle": "Solved PYQ Handwritten Answer Copy",
-  "overview": "Comprehensive 2-3 paragraph summary of the question paper pattern, sections, weightage, and key topics covered.",
+  "detectedLanguage": "English or Hindi or Hinglish (the exact language in which questions are written)",
+  "paperTitle": "Exact Paper Title / Subject Name",
+  "subject": "Subject Name",
+  "targetExam": "Exam / University & Year detected from header",
+  "overview": "Crisp 2-paragraph summary of the paper sections, marks distribution, and core syllabus covered.",
   "quickSummary": [
-    "High-weightage insight 1 from this paper",
-    "High-weightage insight 2",
-    "High-weightage insight 3"
+    "Key topic/pattern insight 1",
+    "Key topic/pattern insight 2",
+    "Key topic/pattern insight 3"
   ],
-  "cueColumn": ["Key question 1", "Key question 2"],
-  "keyConcepts": [
+  "shortcutsAndTricks": [
+    "Exam answering tip 1 specific to this paper",
+    "Exam answering tip 2"
+  ],
+  "questions": [
     {
       "questionNumber": "Q1(a)",
       "section": "Section A",
       "marks": "2 Marks",
-      "questionText": "Exact question text from the PDF...",
-      "heading": "Q1(a) — Core Topic Name",
-      "subheading": "Exact Question: ...",
-      "timestamp_start": "Q1(a)",
-      "timestamp_end": "2 Marks",
-      "definitions": ["Core formal definition / statement..."],
+      "topic": "Short Topic Name (3-6 words)",
+      "questionText": "Complete verbatim question text from the PDF (include given numerical values, formulas, options, etc.)",
+      "needsDiagram": true,
+      "needsTable": false
+    }
+  ]
+}`;
+
+  console.log(`[OmniStudy AI] 📄 Stage 1: Scanning all pages & extracting questions from "${fileName}" (${cleanMime})...`);
+  const scanRaw = await executeGeminiPrompt(scanPrompt, filePart, true, { temperature: 0.15, maxOutputTokens: 16384, timeout: 180000 });
+  const scanData = cleanAndParseJSON(scanRaw);
+
+  const questionsList = Array.isArray(scanData?.questions) ? scanData.questions.filter(q => q && (q.questionText || q.topic)) : [];
+  if (questionsList.length === 0) {
+    throw new Error('Could not extract readable questions from this PDF/image. Please upload a clearer PDF or image.');
+  }
+
+  const detectedPaperLang = scanData.detectedLanguage || 'English';
+  const resolvedLang = isAutoLang ? detectedPaperLang : language;
+
+  const langInstruction = isAutoLang
+    ? `CRITICAL LANGUAGE RULE: The uploaded question paper is in ${detectedPaperLang}. Write 100% of EVERY solution (headings, definitions, explanation steps, formulas, tables, diagram labels, tips) in pure ${detectedPaperLang}. Do NOT mix in Hindi/Hinglish if the paper is English!`
+    : `${getLanguageInstruction(resolvedLang)} Write ALL solutions strictly in ${resolvedLang}.`;
+
+  // Stage 2: Solve all questions in batches of 3 (with automatic per-question retry if any returns empty points)
+  const solveBatch = async (qBatch) => {
+    const qSpec = qBatch.map((q, idx) => `
+Question #${idx + 1}:
+- questionNumber: "${q.questionNumber || `Q${idx + 1}`}"
+- section: "${q.section || ''}"
+- marks: "${q.marks || 'Exam Question'}"
+- topic: "${q.topic || 'Core Topic'}"
+- questionText: "${(q.questionText || q.topic || '').replace(/"/g, '\\"')}"
+- visualHint: needsDiagram=${Boolean(q.needsDiagram)}, needsTable=${Boolean(q.needsTable)}`).join('\n');
+
+    const solvePrompt = `You are a gold-medalist university professor writing COMPLETE, STEP-BY-STEP, EXAM-READY HANDWRITTEN COPY SOLUTIONS for the ${qBatch.length} question(s) below from the attached paper (${fileName}).
+Target Exam: ${scanData.targetExam || targetExam}
+Subject: ${scanData.subject || 'Academic Subject'}
+${langInstruction}
+
+QUESTIONS TO SOLVE (YOU MUST RETURN EXACTLY ${qBatch.length} SOLVED OBJECTS, ONE FOR EACH QUESTION BELOW):
+${qSpec}
+
+CRITICAL SOLUTION RULES:
+1. NEVER SKIP OR SUMMARIZE: Solve every single question above thoroughly so a student can copy it directly in their answer sheet for full marks. Look at the attached PDF/image if the question references any circuit, figure, matrix, or equation.
+2. NEVER REPEAT HEADINGS AS SOLUTIONS: Every bullet inside "points" must be a complete, detailed explanatory sentence or derivation step (20-45 words each).
+3. DEPTH PROPORTIONAL TO MARKS:
+   - "definitions": 1-2 crisp formal definitions/theorems/laws to write at the top of the answer.
+   - "points": 5 to 10 clear, step-by-step solution points covering complete theory, logic, algorithm trace, derivation, or proof. Bold (**term**) key keywords examiners look for.
+   - "formulas": Exact equations used in THIS answer ([{ "name": "...", "formula": "clean math", "variables": "...", "units": "...", "conditions": "..." }]).
+   - "solved_example": MANDATORY whenever the question asks to solve/calculate/convert/derive/trace/evaluate anything — fill { "title": "...", "given": "...", "toFind": "...", "formula": "...", "steps": ["Step 1...", "Step 2..."], "solution": "...", "finalAnswer": "Exact boxed answer with units" }. Set null ONLY for pure theory.
+   - "table": Whenever the question asks for differences/comparison/classification or truth table, return { "title": "...", "headers": [...], "rows": [[...]] }; otherwise null.
+   - "diagram": Draw a clean labeled SVG (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>) with >= 5 shapes and clear labels whenever useful for exam marks (especially blocks, circuits, flowcharts, trees, architecture, forces).
+   - "teacher_tips": 1-2 practical scoring tips for this question.
+   - "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }.
+
+Return STRICT JSON ONLY:
+{
+  "solutions": [
+    {
+      "questionNumber": "Q1(a)",
+      "section": "Section A",
+      "marks": "2 Marks",
+      "questionText": "Exact question text...",
+      "heading": "Q1(a) — Specific Topic Name",
+      "subheading": "Section & Marks",
+      "definitions": ["Formal statement / definition..."],
       "points": [
-        "Step 1 of detailed answer...",
+        "Step 1 of complete handwritten answer...",
         "Step 2...",
         "Step 3...",
         "Step 4...",
-        "Step 5...",
-        "Step 6..."
+        "Step 5..."
       ],
       "formulas": [],
       "solved_example": null,
       "table": null,
       "diagram": {
-        "heading": "Exam Diagram Title",
-        "description": "Neat labeled diagram to draw in exam answer sheet",
+        "heading": "Neat Labeled Diagram",
+        "description": "Exam answer sheet diagram",
         "type": "svg",
-        "labels": ["Label 1", "Label 2"],
-        "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>",
-        "timestamp": "Q1(a)"
+        "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>"
       },
-      "teacher_tips": ["Key scoring point examiner checks"],
-      "common_mistake": {
-        "mistake": "Common mistake in this question",
-        "whyWrong": "Why marks get deducted",
-        "correction": "Correct way to write it"
-      }
+      "teacher_tips": ["Include neat labeled diagram and box the final formula"],
+      "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }
     }
-  ],
-  "formulas": [],
-  "mindMapNodes": ["Paper -> Section A", "Paper -> Section B"],
-  "shortcutsAndTricks": ["Paper solving strategy 1", "Time management tip 2"],
-  "commonMistakes": []
+  ]
 }`;
 
-  console.log(`[OmniStudy AI] 📄 Solving uploaded PYQ paper: "${fileName}" (${cleanMime}) | Language mode: ${language}...`);
-  const raw = await executeGeminiPrompt(prompt, filePart, true, { temperature: 0.25, maxOutputTokens: 65536 });
-  const parsed = cleanAndParseJSON(raw);
+    const rawSol = await executeGeminiPrompt(solvePrompt, filePart, true, { temperature: 0.22, maxOutputTokens: 28672, timeout: 180000 });
+    const parsedSol = cleanAndParseJSON(rawSol);
+    if (Array.isArray(parsedSol?.solutions) && parsedSol.solutions.length > 0) {
+      return parsedSol.solutions;
+    }
+    if (Array.isArray(parsedSol?.keyConcepts) && parsedSol.keyConcepts.length > 0) {
+      return parsedSol.keyConcepts;
+    }
+    throw new Error('Empty solution batch');
+  };
 
-  if (!parsed || !Array.isArray(parsed.keyConcepts) || parsed.keyConcepts.length === 0) {
-    throw new Error('Could not extract questions from this PDF/image. Please ensure the file is readable and contains exam questions.');
+  console.log(`[OmniStudy AI] ✍️ Stage 2: Solving all ${questionsList.length} extracted questions in parallel batches (${resolvedLang})...`);
+  const batches = [];
+  for (let i = 0; i < questionsList.length; i += 3) {
+    batches.push(questionsList.slice(i, i + 3));
   }
 
-  const resolvedLang = isAutoLang ? (parsed.detectedLanguage || 'English') : language;
+  const solvedConcepts = [];
+  const concurrency = 2;
 
-  const qMetaMap = parsed.keyConcepts.map(kc => ({
-    questionNumber: kc.questionNumber || '',
-    section: kc.section || '',
-    marks: kc.marks || '',
-    questionText: kc.questionText || kc.subheading || ''
+  for (let b = 0; b < batches.length; b += concurrency) {
+    const group = batches.slice(b, b + concurrency);
+    const groupResults = await Promise.all(group.map(async (qBatch) => {
+      try {
+        const resList = await solveBatch(qBatch);
+        const valid = resList.filter(s => s && ((Array.isArray(s.points) && s.points.length >= 2) || s.solved_example));
+        if (valid.length >= qBatch.length) return valid;
+      } catch (batchErr) {
+        console.warn(`[OmniStudy AI] Batch solve retry per-question (${batchErr.message})`);
+      }
+
+      const individual = [];
+      for (const singleQ of qBatch) {
+        try {
+          const singleRes = await solveBatch([singleQ]);
+          if (singleRes && singleRes[0]) {
+            individual.push(singleRes[0]);
+          }
+        } catch (qErr) {
+          console.warn(`[OmniStudy AI] Question solve warning (${singleQ.questionNumber}): ${qErr.message}`);
+        }
+      }
+      return individual;
+    }));
+
+    for (const r of groupResults) {
+      if (Array.isArray(r)) solvedConcepts.push(...r);
+    }
+
+    if (b + concurrency < batches.length) {
+      await new Promise(r => setTimeout(r, 400));
+    }
+  }
+
+  if (solvedConcepts.length === 0) {
+    throw new Error('Could not generate solutions for the extracted questions. Please try again.');
+  }
+
+  const qMetaMap = solvedConcepts.map((kc, idx) => ({
+    questionNumber: kc.questionNumber || questionsList[idx]?.questionNumber || `Q${idx + 1}`,
+    section: kc.section || questionsList[idx]?.section || '',
+    marks: kc.marks || questionsList[idx]?.marks || '',
+    questionText: kc.questionText || questionsList[idx]?.questionText || kc.subheading || kc.heading
   }));
 
-  parsed.keyConcepts = await upgradeTrivialDiagrams(parsed.keyConcepts, parsed.subject || targetExam);
-  const healed = validateAndHealNoteSchema(parsed, `Solved PYQ: ${fileName}`, resolvedLang, parsed.targetExam || targetExam);
+  const normalizedConcepts = solvedConcepts.map((kc, idx) => ({
+    ...kc,
+    timestamp_start: kc.questionNumber || questionsList[idx]?.questionNumber || `Q${idx + 1}`,
+    timestamp_end: kc.marks || questionsList[idx]?.marks || 'Solved',
+    heading: kc.heading || `${qMetaMap[idx].questionNumber} — ${questionsList[idx]?.topic || 'Solution'}`,
+    subheading: kc.marks ? `${kc.section ? kc.section + ' • ' : ''}${kc.marks}` : (kc.section || '')
+  }));
 
+  const upgradedConcepts = await upgradeTrivialDiagrams(normalizedConcepts, scanData.subject || targetExam);
+
+  const assembledPaper = {
+    title: scanData.paperTitle || `Solved Paper: ${fileName.replace(/\.[^.]+$/, '')}`,
+    chapter: scanData.paperTitle || scanData.subject || fileName.replace(/\.[^.]+$/, ''),
+    subject: scanData.subject || 'Question Paper Solutions',
+    targetExam: scanData.targetExam || targetExam,
+    teachingStyle: 'Detailed Handwritten Exam Solutions',
+    detectedLanguage: resolvedLang,
+    overview: scanData.overview || `Complete step-by-step handwritten exam solutions for ${upgradedConcepts.length} questions from ${fileName}.`,
+    quickSummary: Array.isArray(scanData.quickSummary) ? scanData.quickSummary : [],
+    cueColumn: upgradedConcepts.slice(0, 6).map(c => `${c.timestamp_start}: ${(c.heading || '').replace(/^\d+\.\s*/, '')}`),
+    keyConcepts: upgradedConcepts,
+    formulas: upgradedConcepts.flatMap(c => c.formulas || []),
+    shortcutsAndTricks: Array.isArray(scanData.shortcutsAndTricks) ? scanData.shortcutsAndTricks : [],
+    mindMapNodes: upgradedConcepts.slice(0, 12).map(c => `${scanData.subject || 'Paper'} -> ${c.heading}`)
+  };
+
+  const healed = validateAndHealNoteSchema(assembledPaper, assembledPaper.title, resolvedLang, assembledPaper.targetExam);
   healed.language = resolvedLang;
   healed.detectedLanguage = resolvedLang;
   healed.isPYQPaper = true;
   healed.sourceFileName = fileName;
   healed.keyConcepts = healed.keyConcepts.map((kc, idx) => ({
     ...kc,
+    timestamp_start: qMetaMap[idx]?.questionNumber || kc.timestamp_start,
+    timestamp_end: qMetaMap[idx]?.marks || kc.timestamp_end,
     questionNumber: qMetaMap[idx]?.questionNumber || `Q${idx + 1}`,
     section: qMetaMap[idx]?.section || '',
     marks: qMetaMap[idx]?.marks || '',
@@ -2136,8 +2284,8 @@ Return STRICT JSON ONLY:
     difficulty: 'Medium'
   }));
   healed.hasRealPyqs = healed.importantPYQs.length > 0;
-  healed.pyqSourceMessage = `Solved ${healed.keyConcepts.length} questions directly from uploaded PYQ paper "${fileName}".`;
+  healed.pyqSourceMessage = `Solved ${healed.keyConcepts.length} questions directly from "${fileName}".`;
 
-  console.log(`✓ [OmniStudy AI] Solved ${healed.keyConcepts.length} questions from "${fileName}" (${resolvedLang})!`);
+  console.log(`✓ [OmniStudy AI] Solved all ${healed.keyConcepts.length} questions from "${fileName}" (${resolvedLang})!`);
   return healed;
 };

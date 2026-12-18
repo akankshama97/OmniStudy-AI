@@ -532,15 +532,13 @@ export default function MultilingualChatbot({
   };
 
   const handleClearChat = () => {
-    if (confirm('Clear chat history?')) {
-      setMessages([
-        {
-          sender: 'ai',
-          text: getGreeting(selectedLang),
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
-    }
+    setMessages([
+      {
+        sender: 'ai',
+        text: getGreeting(selectedLang),
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ]);
   };
 
   // Quick timestamp suggestion chips from note concepts

@@ -159,9 +159,8 @@ export async function generateNotePdfBuffer(note) {
       // Draw Header Card with dynamic height
       doc.rect(CONTENT_LEFT, headerStartY, CONTENT_WIDTH, headerCardHeight).fillAndStroke('#EEF2FF', '#C7D2FE');
 
-      // 1. Branding row
       doc.fillColor('#4338CA').fontSize(9).text(
-        'OMNISTUDY AI • CLASSROOM COPY • DEVELOPED BY: AKANKSHA MAURYA',
+        'OMNISTUDY AI • CLASSROOM COPY NOTES',
         CONTENT_LEFT + 14,
         headerStartY + 8,
         { width: CONTENT_WIDTH - 28 }
@@ -188,9 +187,6 @@ export async function generateNotePdfBuffer(note) {
       // Set doc.y safely below the header card
       doc.y = headerStartY + headerCardHeight + 16;
 
-      // ════════════════════════════════════════════════════════════
-      // 2. CORE SUMMARY & CORNELL CUE COLUMN (Dynamic Card Height, ZERO Overlap)
-      // ════════════════════════════════════════════════════════════
       let overviewRaw = '';
       if (typeof note.overview === 'string' && note.overview.trim()) {
         overviewRaw = note.overview.trim();
@@ -203,7 +199,7 @@ export async function generateNotePdfBuffer(note) {
       }
 
       if (overviewRaw) {
-        const cleanOverview = cleanMathText(overviewRaw.slice(0, 450));
+        const cleanOverview = cleanMathText(overviewRaw.slice(0, 900));
         doc.fontSize(9).lineGap(1.5);
         const overviewHeight = doc.heightOfString(cleanOverview, { width: CONTENT_WIDTH - 24, lineGap: 1.5 });
         const summaryCardHeight = 24 + overviewHeight + 14;
@@ -213,7 +209,7 @@ export async function generateNotePdfBuffer(note) {
 
         doc.rect(CONTENT_LEFT, summaryStartY, CONTENT_WIDTH, summaryCardHeight).fillAndStroke(STICKY_BG, STICKY_BORDER);
         
-        doc.fillColor('#B45309').fontSize(10.5).text('CORE CHAPTER SUMMARY (Topper Notes)', CONTENT_LEFT + 12, summaryStartY + 8);
+        doc.fillColor('#B45309').fontSize(10.5).text('OVERVIEW', CONTENT_LEFT + 12, summaryStartY + 8);
         doc.fillColor(INK_BLACK).fontSize(9).lineGap(1.5).text(
           cleanOverview,
           CONTENT_LEFT + 12,
@@ -222,18 +218,6 @@ export async function generateNotePdfBuffer(note) {
         );
 
         doc.y = summaryStartY + summaryCardHeight + 14;
-      }
-
-      // Cornell Cues if present
-      if (Array.isArray(note.cueColumn) && note.cueColumn.length > 0) {
-        checkPageBreak(50);
-        doc.fillColor(INK_BLUE).fontSize(10).text('Key Questions & Cues:', CONTENT_LEFT, doc.y);
-        doc.moveDown(0.3);
-        note.cueColumn.slice(0, 4).forEach(cue => {
-          doc.fillColor('#475569').fontSize(9).text(`  - ${cleanMathText(cue)}`, CONTENT_LEFT, doc.y, { width: CONTENT_WIDTH });
-          doc.moveDown(0.2);
-        });
-        doc.moveDown(0.6);
       }
 
       // ════════════════════════════════════════════════════════════

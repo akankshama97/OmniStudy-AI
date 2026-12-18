@@ -8,6 +8,7 @@ router.post('/translate', translateNote);
 router.post('/export-pdf', exportNoteToPdf);
 router.get('/notes', getSavedNotes);
 router.delete('/notes', clearAllNotes);
+router.post('/notes/clear', clearAllNotes);
 router.get('/note/:videoId', getNoteById);
 router.put('/note', updateNote);
 router.delete('/note/:id', deleteNote);
