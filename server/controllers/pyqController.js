@@ -35,7 +35,7 @@ export const handlePYQPaperUpload = async (req, res) => {
       fileMimeType = 'application/pdf',
       fileName = 'PYQ_Paper.pdf',
       examOrUniversity = '',
-      language = 'Hinglish'
+      language = 'auto'
     } = req.body;
 
     if (!fileBase64) {

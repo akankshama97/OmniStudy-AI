@@ -1,7 +1,6 @@
 import dns from 'dns';
 dns.setDefaultResultOrder('ipv4first');
 
-import { AsyncLocalStorage } from 'async_hooks';
 import axios from 'axios';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -13,15 +12,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ipv4HttpsAgent = new https.Agent({ family: 4, keepAlive: true });
 
-// Request-scoped storage so user-supplied API keys (via x-gemini-api-key header) work safely per request
-const apiKeyStorage = new AsyncLocalStorage();
-
-export function runWithGeminiApiKey(apiKey, fn) {
-  const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : '';
-  return apiKeyStorage.run(cleanKey || null, fn);
-}
-
-// Strong, capable models first (avoid deprecated 1.5 models and avoid putting weak lite models first)
 const PRO_MODELS = [
   'gemini-2.5-flash',
   'gemini-flash-latest',
@@ -33,7 +23,7 @@ const PRO_MODELS = [
 ];
 
 let cachedWorkingModel = null;
-const modelDiscoveryCache = new Map(); // apiKeyPrefix -> { models, ts }
+const modelDiscoveryCache = new Map();
 
 function loadEnvIfNeeded() {
   if (!process.env.GEMINI_API_KEY) {
@@ -50,49 +40,19 @@ function isPlaceholderKey(key) {
   return k === '' || k.startsWith('<') || k === 'your_gemini_api_key_here' || k.length < 20;
 }
 
-export function hasServerApiKey() {
-  loadEnvIfNeeded();
-  return !isPlaceholderKey(process.env.GEMINI_API_KEY);
-}
-
 /**
- * Reads GEMINI_API_KEY from request context (x-gemini-api-key header) or server environment (.env.local / .env)
+ * Reads GEMINI_API_KEY from server environment (.env.local / .env)
  */
 export function getApiKey() {
-  const requestKey = apiKeyStorage.getStore();
-  if (!isPlaceholderKey(requestKey)) {
-    return requestKey.trim();
-  }
-
   loadEnvIfNeeded();
   const key = process.env.GEMINI_API_KEY;
   if (isPlaceholderKey(key)) {
-    const err = new Error('GEMINI_API_KEY is missing. Please add your free Gemini API key in ⚙️ Settings (top bar) or in server/.env.local.');
+    const err = new Error('Server Gemini API key is not configured in server/.env.local.');
     err.code = 'MISSING_API_KEY';
-    err.status = 401;
+    err.status = 500;
     throw err;
   }
   return key.trim();
-}
-
-/**
- * Validates a Gemini API key by querying the models list over IPv4
- */
-export async function verifyGeminiApiKey(apiKey) {
-  if (isPlaceholderKey(apiKey)) {
-    return { valid: false, error: 'Invalid API key format.' };
-  }
-  try {
-    const res = await axios.get(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}&pageSize=50`,
-      { timeout: 10000, httpsAgent: ipv4HttpsAgent }
-    );
-    const models = (res.data?.models || []).filter(m => m.supportedGenerationMethods?.includes('generateContent'));
-    return { valid: models.length > 0, modelCount: models.length };
-  } catch (err) {
-    const msg = err.response?.data?.error?.message || err.message || 'Verification failed';
-    return { valid: false, error: msg };
-  }
 }
 
 /**
@@ -1964,7 +1924,7 @@ export const solvePYQPaperFromFile = async ({
   fileMimeType = 'application/pdf',
   fileName = 'PYQ_Question_Paper.pdf',
   examOrUniversity = '',
-  language = 'Hinglish'
+  language = 'auto'
 }) => {
   if (!fileBase64 || typeof fileBase64 !== 'string') {
     throw new Error('Uploaded PYQ file data is required.');
@@ -1972,8 +1932,16 @@ export const solvePYQPaperFromFile = async ({
 
   const base64Data = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
   const cleanMime = fileMimeType || 'application/pdf';
-  const langInstruction = getLanguageInstruction(language);
   const targetExam = examOrUniversity?.trim() || 'Auto-detect from paper header';
+  const isAutoLang = !language || /^(auto|same)/i.test(language.trim());
+
+  const langInstruction = isAutoLang
+    ? `CRITICAL LANGUAGE MATCHING RULE:
+- Detect the exact language in which the questions in this uploaded PDF/image are written.
+- If the question paper is in ENGLISH: write 100% of EVERYTHING (title, chapter, overview, quickSummary, headings, definitions, points, solved_example, table, teacher_tips, common_mistake, and diagram labels) in pure, clear academic ENGLISH. Do NOT use any Hindi or Hinglish words!
+- If the question paper is in HINDI (Devanagari): write 100% of EVERYTHING in clear Hindi (Devanagari script), keeping standard mathematical symbols/units clear.
+- If the question paper is in another language or bilingual: write the solution in the exact same primary language as the questions.`
+    : `${getLanguageInstruction(language)} Write ALL sections strictly in this requested language.`;
 
   const filePart = {
     inlineData: {
@@ -1985,7 +1953,7 @@ export const solvePYQPaperFromFile = async ({
   const prompt = `You are a university gold-medalist professor writing COMPLETE, EXHAUSTIVE, EXAM-READY HANDWRITTEN COPY SOLUTIONS for EVERY SINGLE QUESTION in the attached Previous Year Question Paper (${fileName}).
 
 Target Exam / University: ${targetExam}
-Language Requirement: ${langInstruction}
+${langInstruction}
 
 CRITICAL INSTRUCTIONS:
 1. READ EVERY PAGE & EVERY QUESTION:
@@ -1993,25 +1961,26 @@ CRITICAL INSTRUCTIONS:
    - Do NOT skip questions or summarize multiple questions together. Solve EVERY distinct question found in the paper in order!
 2. EXACT QUESTION FIDELITY:
    - For each question, capture its exact question number (e.g. "Q1 (a)", "Q2", "Section B - Q3"), marks (e.g. "2 Marks", "10 Marks"), and exact question statement in "subheading" / "questionText".
-   - Set "heading" to "<Question No.> — <Core Topic Name>" (e.g., "Q1(a) — Cache Memory Mapping & Hit Ratio").
+   - Set "heading" to "<Question No.> — <Core Topic Name>".
 3. TOPPER HANDWRITTEN ANSWER-SHEET DEPTH:
    - Write each solution so a student can copy it directly into their semester/board exam answer sheet and score full marks:
    - "definitions": Formal laws, statements, or core definitions to write at the start of the answer (1-2 crisp items).
-   - "points": 6 to 12 detailed, step-by-step solution points explaining the complete theory, derivation, algorithm trace, or proof clearly in ${language}. Bold (**term**) key keywords that examiners underline!
+   - "points": 6 to 12 detailed, step-by-step solution points explaining the complete theory, derivation, algorithm trace, or proof clearly. Bold (**term**) key keywords that examiners underline.
    - "formulas": Exact equations/formulas used in solving THIS question (clean natural math like F = m * a, AMAT = t_hit + Miss_Rate * t_penalty). Set [] if purely descriptive.
    - "solved_example": If the question involves a numerical calculation, proof, truth table, or code dry-run, put the structured calculation here with "title", "given", "toFind", "formula", "steps" (array), "solution" (complete steps), and "finalAnswer" (boxed answer with units). Otherwise null.
-   - "table": If the question asks "Differentiate between X and Y" or needs a truth/comparison table, include { "title": "...", "headers": [...], "rows": [[...]] }; otherwise null.
+   - "table": If the question asks to differentiate/compare items or needs a truth/comparison table, include { "title": "...", "headers": [...], "rows": [[...]] }; otherwise null.
    - "diagram": Draw a clean, detailed, exam-copy SVG diagram (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>) with >= 5 shapes (rect, circle, line, path, polygon), arrows, and non-overlapping text labels illustrating what the student should draw in the exam copy!
-   - "teacher_tips": 1-2 scoring tips ("How to get full marks / keywords examiner checks").
+   - "teacher_tips": 1-2 scoring tips (keywords/steps the examiner checks for full marks).
    - "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }.
 4. ZERO REPETITION: Do not duplicate points across questions or repeat definitions verbatim inside points.
 
 Return STRICT JSON ONLY:
 {
+  "detectedLanguage": "English or Hindi or Hinglish (matching the uploaded paper)",
   "title": "Solved PYQ Paper: ${fileName.replace(/\.[^.]+$/, '')}",
   "chapter": "Paper Title / Subject Name detected from PDF",
   "subject": "Detected Subject",
-  "targetExam": "Detected Exam/University & Year (e.g. AKTU B.Tech 2023-24)",
+  "targetExam": "Detected Exam/University & Year",
   "teachingStyle": "Solved PYQ Handwritten Answer Copy",
   "overview": "Comprehensive 2-3 paragraph summary of the question paper pattern, sections, weightage, and key topics covered.",
   "quickSummary": [
@@ -2050,7 +2019,7 @@ Return STRICT JSON ONLY:
         "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>",
         "timestamp": "Q1(a)"
       },
-      "teacher_tips": ["Examiner checks for this keyword + labeled diagram"],
+      "teacher_tips": ["Key scoring point examiner checks"],
       "common_mistake": {
         "mistake": "Common mistake in this question",
         "whyWrong": "Why marks get deducted",
@@ -2064,7 +2033,7 @@ Return STRICT JSON ONLY:
   "commonMistakes": []
 }`;
 
-  console.log(`[OmniStudy AI] 📄 Solving uploaded PYQ paper: "${fileName}" (${cleanMime}) in ${language}...`);
+  console.log(`[OmniStudy AI] 📄 Solving uploaded PYQ paper: "${fileName}" (${cleanMime}) | Language mode: ${language}...`);
   const raw = await executeGeminiPrompt(prompt, filePart, true, { temperature: 0.25, maxOutputTokens: 65536 });
   const parsed = cleanAndParseJSON(raw);
 
@@ -2072,7 +2041,8 @@ Return STRICT JSON ONLY:
     throw new Error('Could not extract questions from this PDF/image. Please ensure the file is readable and contains exam questions.');
   }
 
-  // Preserve question metadata across schema healing
+  const resolvedLang = isAutoLang ? (parsed.detectedLanguage || 'English') : language;
+
   const qMetaMap = parsed.keyConcepts.map(kc => ({
     questionNumber: kc.questionNumber || '',
     section: kc.section || '',
@@ -2081,8 +2051,10 @@ Return STRICT JSON ONLY:
   }));
 
   parsed.keyConcepts = await upgradeTrivialDiagrams(parsed.keyConcepts, parsed.subject || targetExam);
-  const healed = validateAndHealNoteSchema(parsed, `Solved PYQ: ${fileName}`, language, parsed.targetExam || targetExam);
+  const healed = validateAndHealNoteSchema(parsed, `Solved PYQ: ${fileName}`, resolvedLang, parsed.targetExam || targetExam);
 
+  healed.language = resolvedLang;
+  healed.detectedLanguage = resolvedLang;
   healed.isPYQPaper = true;
   healed.sourceFileName = fileName;
   healed.keyConcepts = healed.keyConcepts.map((kc, idx) => ({
@@ -2093,8 +2065,7 @@ Return STRICT JSON ONLY:
     questionText: qMetaMap[idx]?.questionText || kc.subheading || kc.heading
   }));
 
-  // Populate importantPYQs array from the solved paper questions as well
-  healed.importantPYQs = healed.keyConcepts.map((kc, idx) => ({
+  healed.importantPYQs = healed.keyConcepts.map((kc) => ({
     examName: healed.targetExam || 'University Exam',
     year: fileName.replace(/\.[^.]+$/, ''),
     marks: kc.marks || 'Exam Question',
@@ -2108,6 +2079,6 @@ Return STRICT JSON ONLY:
   healed.hasRealPyqs = healed.importantPYQs.length > 0;
   healed.pyqSourceMessage = `Solved ${healed.keyConcepts.length} questions directly from uploaded PYQ paper "${fileName}".`;
 
-  console.log(`✓ [OmniStudy AI] Solved ${healed.keyConcepts.length} questions from "${fileName}"!`);
+  console.log(`✓ [OmniStudy AI] Solved ${healed.keyConcepts.length} questions from "${fileName}" (${resolvedLang})!`);
   return healed;
 };

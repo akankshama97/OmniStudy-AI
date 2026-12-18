@@ -8,7 +8,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { connectDB, isMongoConnected } from './config/db.js';
-import { runWithGeminiApiKey, hasServerApiKey, verifyGeminiApiKey } from './services/geminiService.js';
 
 import youtubeRoutes from './routes/youtubeRoutes.js';
 import chatRoutes from './routes/chatRoutes.js';
@@ -45,19 +44,10 @@ const PORT = process.env.PORT || 5000;
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-gemini-api-key']
+  allowedHeaders: ['Content-Type', 'Authorization']
 }));
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
-
-// Attach optional per-request Gemini API key from client header so any user/laptop can run without editing server/.env
-app.use((req, res, next) => {
-  const clientKey = req.headers['x-gemini-api-key'];
-  if (clientKey && typeof clientKey === 'string' && clientKey.trim()) {
-    return runWithGeminiApiKey(clientKey, () => next());
-  }
-  return next();
-});
 
 // Connect Database
 connectDB();
@@ -67,25 +57,14 @@ app.use('/api/youtube', youtubeRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/pyq', pyqRoutes);
 
-// Health check & API key status endpoint (never exposes server secret key)
+// Health check endpoint
 app.get('/api/health', (req, res) => {
-  const headerKey = req.headers['x-gemini-api-key'];
-  const clientKeyPresent = Boolean(headerKey && typeof headerKey === 'string' && headerKey.trim().length >= 20);
   res.json({
     status: 'ok',
     app: 'OmniStudy AI Backend',
-    geminiConfigured: hasServerApiKey() || clientKeyPresent,
-    serverKeyConfigured: hasServerApiKey(),
     mongoConnected: isMongoConnected(),
     timestamp: new Date().toISOString()
   });
-});
-
-// Verify a user-provided Gemini API key
-app.post('/api/health/verify-key', async (req, res) => {
-  const candidate = req.body?.apiKey || req.headers['x-gemini-api-key'] || '';
-  const result = await verifyGeminiApiKey(candidate);
-  return res.status(result.valid ? 200 : 400).json(result);
 });
 
 // Serve built client static files if available (allows standalone `npm start` on port 5000)

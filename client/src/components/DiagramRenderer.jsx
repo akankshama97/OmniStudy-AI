@@ -149,7 +149,7 @@ export default function DiagramRenderer({
               <span>{heading}</span>
             </h4>
             <span className="text-[10px] text-blue-700 dark:text-blue-300 font-mono">
-              Classroom Hand-Drawn Copy • ब्लैकबोर्ड से कॉपी में बनाया गया चित्र
+              Classroom Hand-Drawn Copy • Blackboard Schematic
             </span>
           </div>
         </div>

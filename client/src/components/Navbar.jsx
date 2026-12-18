@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  BookOpen, FileSpreadsheet, Library, Sparkles, Sun, Moon, Monitor, MessageSquare, KeyRound
+  BookOpen, FileSpreadsheet, Library, Sparkles, Sun, Moon, Monitor, MessageSquare
 } from 'lucide-react';
 
 export const NAV_TABS = [
@@ -19,9 +19,7 @@ export default function Navbar({
   setSelectedLang,
   theme,
   setTheme,
-  isDark,
-  geminiConfigured = true,
-  onOpenApiSettings
+  isDark
 }) {
   const handleNav = (id, path) => {
     if (id === 'generator' && activeTab === 'generator' && onResetNotes) {
@@ -99,26 +97,8 @@ export default function Navbar({
           })}
         </nav>
 
-        {/* ── 3. Right: API Key Settings + Theme Toggle + Language Toggle ── */}
+        {/* ── 3. Right: Theme Toggle + Language Toggle ── */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-
-          {onOpenApiSettings && (
-            <button
-              type="button"
-              onClick={onOpenApiSettings}
-              aria-label="Configure Gemini API Key"
-              title={geminiConfigured ? 'Gemini API Key Configured (Click to manage)' : 'Gemini API Key Missing — Click to add your key'}
-              className={`relative flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-full text-xs font-bold border transition-all duration-200 min-h-[38px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                geminiConfigured
-                  ? 'bg-[#F1F5F9] dark:bg-[#0B0F17] border-[#E2E8F0] dark:border-[#23314F] text-[#475569] dark:text-[#94A3B8] hover:text-indigo-600 dark:hover:text-indigo-400'
-                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600 text-amber-700 dark:text-amber-300 shadow-sm'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden lg:inline">{geminiConfigured ? 'API Key' : 'Add Key'}</span>
-              <span className={`w-2 h-2 rounded-full shrink-0 ${geminiConfigured ? 'bg-emerald-500' : 'bg-amber-500 animate-ping'}`} />
-            </button>
-          )}
 
           {/* Mobile Single-Button Smart Theme Toggle (< sm) */}
           <button

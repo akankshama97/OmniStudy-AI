@@ -113,9 +113,7 @@ export default function YouTubeInput({
   isLoading,
   error,
   theme = 'system',
-  isDark = false,
-  geminiConfigured = true,
-  onOpenApiSettings
+  isDark = false
 }) {
   const [url, setUrl] = useState('');
   const [inputMode, setInputMode] = useState('lecture'); // 'lecture' | 'playlist'
@@ -451,20 +449,9 @@ export default function YouTubeInput({
         {error && (
           <div className="mt-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl p-3.5 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5 animate-fade-slide-up" role="alert">
             <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="flex-1 space-y-2">
-              <div>
-                <span className="font-bold block">Could not generate notes:</span>
-                <p className="leading-relaxed">{error}</p>
-              </div>
-              {onOpenApiSettings && (!geminiConfigured || /api key|quota|401|missing/i.test(error)) && (
-                <button
-                  type="button"
-                  onClick={onOpenApiSettings}
-                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <span>⚙️ Add / Update Gemini API Key</span>
-                </button>
-              )}
+            <div className="flex-1">
+              <span className="font-bold block">Could not generate notes:</span>
+              <p className="leading-relaxed">{error}</p>
             </div>
           </div>
         )}

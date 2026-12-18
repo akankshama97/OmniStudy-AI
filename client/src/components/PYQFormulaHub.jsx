@@ -50,8 +50,6 @@ export default function PYQFormulaHub({
   onChangeLanguage,
   theme = 'system',
   isDark = false,
-  geminiConfigured = true,
-  onOpenApiSettings,
   onAskDoubtAboutTopic
 }) {
   const [hubMode, setHubMode] = useState('upload'); // 'upload' | 'search'
@@ -67,8 +65,9 @@ export default function PYQFormulaHub({
   const [copiedFormula, setCopiedFormula] = useState(null);
 
   // PYQ PDF Upload & Handwritten Solutions State
-  const [selectedFile, setSelectedFile] = useState(null); // { name, size, mimeType, base64 }
+  const [selectedFile, setSelectedFile] = useState(null);
   const [uploadExam, setUploadExam] = useState('');
+  const [pdfSolutionLang, setPdfSolutionLang] = useState('auto'); // 'auto' matches uploaded PDF's language
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState(null);
   const [solvedPaper, setSolvedPaper] = useState(null);
@@ -121,7 +120,7 @@ export default function PYQFormulaHub({
         fileMimeType: selectedFile.mimeType,
         fileName: selectedFile.name,
         examOrUniversity: uploadExam,
-        language: selectedLang
+        language: pdfSolutionLang
       });
 
       if (res?.success && res?.note) {
@@ -130,12 +129,8 @@ export default function PYQFormulaHub({
       }
       throw new Error(res?.error || 'Failed to generate handwritten solutions for this paper.');
     } catch (err) {
-      const errCode = err.response?.data?.code || err.code;
       const errMsg = err.response?.data?.error || err.message || 'Could not process the uploaded PYQ paper.';
       setPdfError(errMsg);
-      if (errCode === 'MISSING_API_KEY' || errCode === 'INVALID_API_KEY' || err.response?.status === 401) {
-        if (onOpenApiSettings) onOpenApiSettings();
-      }
     } finally {
       setPdfLoading(false);
     }
@@ -175,12 +170,8 @@ export default function PYQFormulaHub({
         throw new Error(res?.error || 'No PYQs returned.');
       }
     } catch (err) {
-      const errCode = err.response?.data?.code || err.code;
       const errMsg = err.response?.data?.error || err.message || 'Failed to search PYQs.';
       setSearchError(errMsg);
-      if (errCode === 'MISSING_API_KEY' || errCode === 'INVALID_API_KEY' || err.response?.status === 401) {
-        if (onOpenApiSettings) onOpenApiSettings();
-      }
     } finally {
       setLoading(false);
     }
@@ -233,7 +224,7 @@ export default function PYQFormulaHub({
 
         <NotebookNotesView
           note={solvedPaper}
-          selectedLang={selectedLang}
+          selectedLang={solvedPaper.detectedLanguage || (pdfSolutionLang !== 'auto' ? pdfSolutionLang : 'English')}
           isLoading={pdfLoading}
           onChangeLanguage={handleTranslateSolvedPaper}
           onAskDoubtAboutTopic={onAskDoubtAboutTopic}
@@ -382,17 +373,25 @@ export default function PYQFormulaHub({
               />
             </div>
 
-            <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] flex items-center justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block">
-                  Solution Language &amp; Style
-                </span>
-                <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                  ✍️ Handwritten Copy ({selectedLang})
-                </span>
+            <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] flex items-center justify-between gap-3">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="pyq-pdf-lang" className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block mb-1">
+                  Solution Language
+                </label>
+                <select
+                  id="pyq-pdf-lang"
+                  value={pdfSolutionLang}
+                  onChange={(e) => setPdfSolutionLang(e.target.value)}
+                  className="w-full bg-transparent text-sm font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none cursor-pointer"
+                >
+                  <option value="auto" className="bg-white dark:bg-[#131B2E]">Same as Uploaded PDF (Auto-detect)</option>
+                  <option value="English" className="bg-white dark:bg-[#131B2E]">English</option>
+                  <option value="Hindi" className="bg-white dark:bg-[#131B2E]">Hindi (हिंदी)</option>
+                  <option value="Hinglish" className="bg-white dark:bg-[#131B2E]">Hinglish</option>
+                </select>
               </div>
-              <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20">
-                SVG Diagrams + PDF Export
+              <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 shrink-0 hidden sm:inline">
+                Handwritten PDF + SVGs
               </span>
             </div>
           </div>
@@ -432,18 +431,7 @@ export default function PYQFormulaHub({
           {pdfError && (
             <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-              <div className="flex-1 space-y-2">
-                <p className="font-semibold">{pdfError}</p>
-                {onOpenApiSettings && (!geminiConfigured || /api key|quota|401|missing/i.test(pdfError)) && (
-                  <button
-                    type="button"
-                    onClick={onOpenApiSettings}
-                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer"
-                  >
-                    ⚙️ Add / Update Gemini API Key
-                  </button>
-                )}
-              </div>
+              <p className="font-semibold flex-1">{pdfError}</p>
             </div>
           )}
 
@@ -528,18 +516,7 @@ export default function PYQFormulaHub({
             {searchError && (
               <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                <div className="flex-1 space-y-1.5">
-                  <p>{searchError}</p>
-                  {onOpenApiSettings && (!geminiConfigured || /api key|quota|401|missing/i.test(searchError)) && (
-                    <button
-                      type="button"
-                      onClick={onOpenApiSettings}
-                      className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer"
-                    >
-                      ⚙️ Add / Update Gemini API Key
-                    </button>
-                  )}
-                </div>
+                <p className="flex-1">{searchError}</p>
               </div>
             )}
 
