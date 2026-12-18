@@ -8,21 +8,15 @@ import {
   Globe2,
   Send,
   ArrowRight,
-  Sparkles,
-  BookOpen,
-  ChevronRight,
 } from 'lucide-react';
+import { getUI } from '../utils/i18n';
 
-/* ─────────────────────────────────────────────
-   1. HOW IT WORKS – Clean, 3-Step Workflow
-───────────────────────────────────────────── */
-export function HowItWorks() {
-  const steps = [
+export function HowItWorks({ selectedLang }) {
+  const { home } = getUI(selectedLang);
+  const stepMeta = [
     {
       step: '01',
       icon: LinkIcon,
-      title: 'Paste YouTube Lecture Link',
-      desc: 'Paste any single YouTube lecture, long one-shot video, or entire playlist link in the input above.',
       color: 'text-indigo-600 dark:text-indigo-400',
       bg: 'bg-indigo-50 dark:bg-indigo-950/40',
       border: 'border-indigo-100 dark:border-indigo-900/50',
@@ -30,8 +24,6 @@ export function HowItWorks() {
     {
       step: '02',
       icon: Zap,
-      title: 'AI Synthesizes Topper Notes',
-      desc: 'Blackboard writing, vector diagrams, derivations, math formulas, and exam PYQs are cleanly organized.',
       color: 'text-violet-600 dark:text-violet-400',
       bg: 'bg-violet-50 dark:bg-violet-950/40',
       border: 'border-violet-100 dark:border-violet-900/50',
@@ -39,20 +31,23 @@ export function HowItWorks() {
     {
       step: '03',
       icon: Download,
-      title: 'Study, Revise or Download PDF',
-      desc: 'Read structured notes, practice MCQs, ask doubt questions in Hindi/Hinglish, or export clean PDFs.',
       color: 'text-blue-600 dark:text-blue-400',
       bg: 'bg-blue-50 dark:bg-blue-950/40',
       border: 'border-blue-100 dark:border-blue-900/50',
     },
   ];
+  const steps = stepMeta.map((meta, idx) => ({
+    ...meta,
+    title: home.howSteps[idx].title,
+    desc: home.howSteps[idx].desc,
+  }));
 
   return (
     <section aria-labelledby="how-it-works-heading" className="w-full max-w-4xl mx-auto px-3 sm:px-4 my-10">
       <div className="flex items-center gap-2 mb-2 justify-center">
         <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
         <span className="text-xs font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono">
-          Simple 3-Step Process
+          {home.howEyebrow}
         </span>
       </div>
       <div className="text-center mb-8">
@@ -60,10 +55,10 @@ export function HowItWorks() {
           id="how-it-works-heading"
           className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white font-['Plus_Jakarta_Sans']"
         >
-          How OmniStudy AI Works
+          {home.howHeading}
         </h2>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-lg mx-auto">
-          Turn hours of unorganized lecture backlogs into concise, high-yield classroom revision notes.
+          {home.howSub}
         </p>
       </div>
 
@@ -97,11 +92,10 @@ export function HowItWorks() {
 /* ─────────────────────────────────────────────
    2. FEATURES GRID – 4 Focused Interactive Cards
 ───────────────────────────────────────────── */
-export function FeaturesGrid({ onNavigate }) {
-  const features = [
+export function FeaturesGrid({ onNavigate, selectedLang }) {
+  const { home } = getUI(selectedLang);
+  const featureMeta = [
     {
-      title: 'Vector Blackboard Diagrams',
-      desc: 'Automatic extraction of board drawings, circuits, and flowcharts into crisp SVGs that stay sharp at any zoom level.',
       icon: FileText,
       color: 'text-indigo-600 dark:text-indigo-400',
       bg: 'bg-indigo-50 dark:bg-indigo-950/40',
@@ -109,8 +103,6 @@ export function FeaturesGrid({ onNavigate }) {
       path: '/notes',
     },
     {
-      title: 'Exam PYQs & Step-by-Step Solutions',
-      desc: 'Curated 10-year previous questions matching exam weightage with detailed derivations and elimination shortcuts.',
       icon: Award,
       color: 'text-amber-600 dark:text-amber-400',
       bg: 'bg-amber-50 dark:bg-amber-950/40',
@@ -118,8 +110,6 @@ export function FeaturesGrid({ onNavigate }) {
       path: '/pyq',
     },
     {
-      title: 'Multilingual Study & Explanations',
-      desc: 'Read notes and resolve doubts in English, Hindi, or conversational Hinglish for deeper conceptual clarity.',
       icon: Globe2,
       color: 'text-emerald-600 dark:text-emerald-400',
       bg: 'bg-emerald-50 dark:bg-emerald-950/40',
@@ -127,8 +117,6 @@ export function FeaturesGrid({ onNavigate }) {
       path: '/doubt-solver',
     },
     {
-      title: 'Export to PDF & Markdown',
-      desc: 'Clean, print-friendly A4 PDF notes without conversion artifacts, plus clean Markdown export for personal study.',
       icon: Download,
       color: 'text-blue-600 dark:text-blue-400',
       bg: 'bg-blue-50 dark:bg-blue-950/40',
@@ -136,13 +124,18 @@ export function FeaturesGrid({ onNavigate }) {
       path: '/notes',
     },
   ];
+  const features = featureMeta.map((meta, idx) => ({
+    ...meta,
+    title: home.features[idx].title,
+    desc: home.features[idx].desc,
+  }));
 
   return (
     <section aria-labelledby="features-heading" className="w-full max-w-4xl mx-auto px-3 sm:px-4 mt-16 sm:mt-24 mb-10 pt-4 sm:pt-6">
       <div className="flex items-center gap-2 mb-2 justify-center">
         <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
         <span className="text-xs font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono">
-          Academic Toolkit
+          {home.toolkitEyebrow}
         </span>
       </div>
       <div className="text-center mb-8">
@@ -150,10 +143,10 @@ export function FeaturesGrid({ onNavigate }) {
           id="features-heading"
           className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white font-['Plus_Jakarta_Sans']"
         >
-          Built for Serious Exam Preparation
+          {home.toolkitHeading}
         </h2>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-lg mx-auto">
-          Every tool designed to maximize retention, formula accuracy, and exam recall speed.
+          {home.toolkitSub}
         </p>
       </div>
 
@@ -194,7 +187,8 @@ export function FeaturesGrid({ onNavigate }) {
 /* ─────────────────────────────────────────────
    3. TELEGRAM BOT REVISION CALLOUT
 ───────────────────────────────────────────── */
-export function TelegramBanner() {
+export function TelegramBanner({ selectedLang }) {
+  const { home } = getUI(selectedLang);
   return (
     <section aria-labelledby="telegram-banner-heading" className="w-full max-w-4xl mx-auto px-3 sm:px-4 mt-12 sm:mt-16 mb-10">
       <div className="p-6 sm:p-7 md:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-white to-slate-50/50 dark:from-[#131B2E] dark:to-[#0F1626] shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-5 sm:gap-6">
@@ -205,14 +199,14 @@ export function TelegramBanner() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 id="telegram-banner-heading" className="font-bold text-sm sm:text-base text-slate-900 dark:text-white font-['Plus_Jakarta_Sans']">
-                Revise on Your Phone with Telegram Bot
+                {home.telegramHeading}
               </h3>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
                 @omnistudy_notes_bot
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md font-sans leading-relaxed">
-              Forward any YouTube lecture link directly to the bot on Telegram to receive study PDFs and ask doubts on mobile.
+              {home.telegramDesc}
             </p>
           </div>
         </div>
@@ -223,7 +217,7 @@ export function TelegramBanner() {
           aria-label="Open OmniStudy Telegram Bot (opens in new tab)"
           className="group w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all duration-200 shrink-0 cursor-pointer shadow-sm hover:shadow-md hover:-translate-y-0.5 min-h-[44px] font-sans whitespace-nowrap self-stretch sm:self-auto"
         >
-          <span>Open Telegram Bot</span>
+          <span>{home.telegramBtn}</span>
           <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" aria-hidden="true" />
         </a>
       </div>
@@ -231,19 +225,12 @@ export function TelegramBanner() {
   );
 }
 
-/* ─────────────────────────────────────────────
-   4. ROOT HOMEPAGE WRAPPER
-───────────────────────────────────────────── */
-export default function HomepageSections({ onNavigate }) {
+export default function HomepageSections({ onNavigate, selectedLang }) {
   return (
     <div className="space-y-4">
-      {/* 1. How it works */}
-      <HowItWorks />
-      {/* 2. Core Features with 1-click page navigation */}
-      <FeaturesGrid onNavigate={onNavigate} />
-      {/* 3. Telegram Revision Bot */}
-      <TelegramBanner />
-      {/* Bottom spacer */}
+      <HowItWorks selectedLang={selectedLang} />
+      <FeaturesGrid onNavigate={onNavigate} selectedLang={selectedLang} />
+      <TelegramBanner selectedLang={selectedLang} />
       <div className="h-6 sm:h-8" aria-hidden="true" />
     </div>
   );

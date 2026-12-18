@@ -2,12 +2,13 @@ import React from 'react';
 import {
   BookOpen, FileSpreadsheet, Library, Sparkles, Sun, Moon, Monitor, MessageSquare
 } from 'lucide-react';
+import { getUI } from '../utils/i18n';
 
 export const NAV_TABS = [
-  { id: 'generator', path: '/notes',        label: 'Notes',        icon: BookOpen },
-  { id: 'pyq',       path: '/pyq',          label: 'PYQ',          icon: FileSpreadsheet },
-  { id: 'chatbot',   path: '/doubt-solver', label: 'Doubt Solver', icon: MessageSquare },
-  { id: 'saved',     path: '/saved',        label: 'Saved',        icon: Library },
+  { id: 'generator', path: '/notes',        key: 'notes',   label: 'Notes',        icon: BookOpen },
+  { id: 'pyq',       path: '/pyq',          key: 'pyq',     label: 'PDF / PYQ',    icon: FileSpreadsheet },
+  { id: 'chatbot',   path: '/doubt-solver', key: 'chatbot', label: 'Doubt Solver', icon: MessageSquare },
+  { id: 'saved',     path: '/saved',        key: 'saved',   label: 'Saved',        icon: Library },
 ];
 
 export default function Navbar({
@@ -21,6 +22,8 @@ export default function Navbar({
   setTheme,
   isDark
 }) {
+  const ui = getUI(selectedLang);
+
   const handleNav = (id, path) => {
     if (id === 'generator' && activeTab === 'generator' && onResetNotes) {
       onResetNotes();
@@ -60,19 +63,19 @@ export default function Navbar({
               OmniStudy AI
             </span>
             <span className="text-[9px] sm:text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold leading-none hidden xs:inline">
-              by Akanksha Maurya
+              {ui.nav.subtitle}
             </span>
           </div>
         </a>
 
-        {/* ── 2. Center: Notes | PYQ | Doubt Solver | Saved (Desktop) ── */}
         <nav
           role="tablist"
           aria-label="Desktop navigation tabs"
           className="hidden md:flex items-center gap-1 bg-[#F1F5F9] dark:bg-[#0B0F17] p-1 rounded-full border border-[#E2E8F0] dark:border-[#23314F]"
         >
-          {NAV_TABS.map(({ id, path, label, icon: Icon }) => {
+          {NAV_TABS.map(({ id, path, key, label, icon: Icon }) => {
             const isActive = activeTab === id;
+            const tabLabel = ui.nav[key] || label;
             return (
               <a
                 href={path}
@@ -91,7 +94,7 @@ export default function Navbar({
                 }`}
               >
                 <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'}`} aria-hidden="true" />
-                <span>{label}</span>
+                <span>{tabLabel}</span>
               </a>
             );
           })}
@@ -182,11 +185,12 @@ export default function Navbar({
 
       </div>
 
-      {/* ── 2b. Mobile Header Compact Tabs with Horizontal Scroll ── */}
+      {/* Mobile Header Compact Tabs */}
       <div className="md:hidden w-full border-t border-[#E2E8F0] dark:border-[#23314F] bg-white/90 dark:bg-[#131B2E]/90 px-2.5 py-1.5 overflow-x-auto no-scrollbar scroll-smooth">
         <div className="flex items-center gap-1.5 min-w-max" role="tablist" aria-label="Mobile header tabs">
-          {NAV_TABS.map(({ id, path, label, icon: Icon }) => {
+          {NAV_TABS.map(({ id, path, key, label, icon: Icon }) => {
             const isActive = activeTab === id;
+            const tabLabel = ui.nav[key] || label;
             return (
               <a
                 key={id}
@@ -205,7 +209,7 @@ export default function Navbar({
                 }`}
               >
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-400 dark:text-slate-500'}`} aria-hidden="true" />
-                <span>{label}</span>
+                <span>{tabLabel}</span>
               </a>
             );
           })}
@@ -213,21 +217,22 @@ export default function Navbar({
       </div>
     </header>
 
-    {/* ── 4. Mobile Phone Bottom Navigation Bar (Fixed, Accessible) ── */}
+    {/* Mobile Bottom Navigation Bar */}
     <nav
       role="tablist"
       aria-label="Mobile bottom navigation"
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131B2E]/95 backdrop-blur-lg border-t border-[#E2E8F0] dark:border-[#23314F] px-1 py-1.5 flex items-center justify-around shadow-2xl"
     >
-      {NAV_TABS.map(({ id, path, label, icon: Icon }) => {
+      {NAV_TABS.map(({ id, path, key, label, icon: Icon }) => {
         const isActive = activeTab === id;
+        const tabLabel = ui.nav[key] || label;
         return (
           <a
             key={id}
             href={path}
             role="tab"
             aria-selected={isActive}
-            aria-label={label}
+            aria-label={tabLabel}
             onClick={(e) => {
               e.preventDefault();
               handleNav(id, path);
@@ -239,7 +244,7 @@ export default function Navbar({
             }`}
           >
             <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-indigo-600 dark:text-indigo-400 scale-110' : 'text-slate-400 dark:text-slate-500'} transition-transform duration-200`} aria-hidden="true" />
-            <span className="text-[10px] leading-tight font-medium">{label}</span>
+            <span className="text-[10px] leading-tight font-medium">{tabLabel}</span>
           </a>
         );
       })}

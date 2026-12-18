@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Component } from 'react';
+import React, { useState, useEffect, useRef, Component } from 'react';
 import Navbar from './components/Navbar';
 import YouTubeInput from './components/YouTubeInput';
 import NotebookNotesView from './components/NotebookNotesView';
@@ -7,6 +7,7 @@ import PYQFormulaHub from './components/PYQFormulaHub';
 import SavedNotesList from './components/SavedNotesList';
 import { processYouTubeVideo, translateNoteApi } from './services/api';
 import { SAMPLE_NOTES, SAMPLE_NOTES_MAP, getSampleNote } from './services/sampleNotes';
+import { getUI, normalizeLangKey } from './utils/i18n';
 import { Sparkles, RefreshCw, AlertTriangle, X, Shield, Info, Mail, ExternalLink } from 'lucide-react';
 import HomepageSections from './components/HomepageSections';
 
@@ -83,12 +84,14 @@ export default function App() {
     typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
   );
   
-  // Default null so the rich homepage sections & sample cards are visible on landing
   const [currentNote, setCurrentNote] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isTranslating, setIsTranslating] = useState(false);
   const [error, setError] = useState(null);
   const [timestampTutorPrefill, setTimestampTutorPrefill] = useState(null);
-  const [footerModal, setFooterModal] = useState(null); // 'about' | 'privacy' | 'contact' | null
+  const [footerModal, setFooterModal] = useState(null);
+  const noteLangCacheRef = useRef({});
+  const ui = getUI(selectedLang).app;
 
   // Centralized navigation handler that updates both tab and browser history URL
   const navigate = (target, options = {}) => {
@@ -183,38 +186,66 @@ export default function App() {
     document.body.className = isDark ? 'dark dark-mode' : 'light';
   }, [theme, isDark]);
 
-  // Language switching helper
-  const handleChangeLanguage = async (newLang) => {
-    setSelectedLang(newLang);
-    try {
-      localStorage.setItem('omnistudy_selected_lang', newLang);
-    } catch (e) {}
+  const hasDistinctSampleVariant = (sampleId, langKey) => {
+    const entry = SAMPLE_NOTES_MAP[sampleId];
+    if (!entry || !entry[langKey]) return false;
+    if (langKey !== 'Hinglish' && entry[langKey] === entry.Hinglish) return false;
+    return normalizeLangKey(entry[langKey].language || langKey) === langKey;
+  };
 
-    // Only attempt note re-translation if actively on the notes generator tab
-    if (activeTab !== 'generator' || !currentNote) return;
+  const translateAndStoreNote = async (sourceNote, targetLang) => {
+    const normTarget = normalizeLangKey(targetLang);
+    if (!sourceNote) return;
 
-    // Check sample presets (presets and demos)
-    const sampleIds = ['dstl-full-playlist-ebook', 'coa-unit-1', 'kKKM8Y-u7ds', 'RBSGKlAoi3w'];
-    const matchedId = sampleIds.find(id => currentNote.videoId && currentNote.videoId.includes(id));
+    const noteKey = sourceNote.videoId || sourceNote._id || sourceNote.title || 'active';
+    const cacheKey = `${noteKey}__${normTarget}`;
+    if (noteLangCacheRef.current[cacheKey]) {
+      setCurrentNote(noteLangCacheRef.current[cacheKey]);
+      return;
+    }
 
-    if (matchedId) {
-      const updatedSample = getSampleNote(matchedId, newLang);
+    const sampleIds = ['dstl-full-playlist-ebook', 'coa-unit-1', 'kKKM8Y-u7ds', 'RBSGKlAoi3w', 'Cq_z9x6tWzA'];
+    const matchedId = sampleIds.find((id) => sourceNote.videoId && sourceNote.videoId.includes(id));
+
+    if (matchedId && hasDistinctSampleVariant(matchedId, normTarget)) {
+      const updatedSample = getSampleNote(matchedId, normTarget);
+      noteLangCacheRef.current[cacheKey] = updatedSample;
       setCurrentNote(updatedSample);
       return;
     }
 
-    // For custom notes, translate via backend API
+    if (normalizeLangKey(sourceNote.language) === normTarget && sourceNote.language) {
+      noteLangCacheRef.current[cacheKey] = sourceNote;
+      return;
+    }
+
     try {
-      setIsLoading(true);
-      const res = await translateNoteApi(currentNote, newLang);
+      setIsTranslating(true);
+      setError(null);
+      const res = await translateNoteApi(sourceNote, normTarget);
       if (res && res.success && res.note) {
+        noteLangCacheRef.current[cacheKey] = res.note;
         setCurrentNote(res.note);
+        return;
       }
+      throw new Error(res?.error || 'Failed to translate note.');
     } catch (err) {
-      console.warn('Note translation fallback:', err.message);
-      setCurrentNote(prev => ({ ...prev, language: newLang }));
+      const errMsg = err.response?.data?.error || err.message || 'Could not translate note.';
+      setError(errMsg);
     } finally {
-      setIsLoading(false);
+      setIsTranslating(false);
+    }
+  };
+
+  const handleChangeLanguage = async (newLang) => {
+    const normTarget = normalizeLangKey(newLang);
+    setSelectedLang(normTarget);
+    try {
+      localStorage.setItem('omnistudy_selected_lang', normTarget);
+    } catch (e) {}
+
+    if (currentNote) {
+      await translateAndStoreNote(currentNote, normTarget);
     }
   };
 
@@ -235,19 +266,24 @@ export default function App() {
     setIsLoading(true);
     setError(null);
 
-    // Preset sample cards load instant rich demo notes
-    const sampleIds = ['dstl-full-playlist-ebook', 'coa-unit-1', 'kKKM8Y-u7ds', 'RBSGKlAoi3w'];
+    const normTarget = normalizeLangKey(selectedLang);
+    const sampleIds = ['dstl-full-playlist-ebook', 'coa-unit-1', 'kKKM8Y-u7ds', 'RBSGKlAoi3w', 'Cq_z9x6tWzA'];
     const matchedSampleId = sampleIds.find(id => videoUrl.includes(id));
     if (matchedSampleId) {
-      setCurrentNote(getSampleNote(matchedSampleId, selectedLang));
+      const baseSample = getSampleNote(matchedSampleId, normTarget);
+      setCurrentNote(baseSample);
       setIsLoading(false);
       navigate('generator');
+      if (!hasDistinctSampleVariant(matchedSampleId, normTarget)) {
+        translateAndStoreNote(baseSample, normTarget);
+      }
       return;
     }
 
     try {
-      const result = await processYouTubeVideo(videoUrl, selectedLang, selectedExam, maxMinutes);
+      const result = await processYouTubeVideo(videoUrl, normTarget, selectedExam, maxMinutes);
       if (result.success && result.note) {
+        noteLangCacheRef.current[`${result.note.videoId}__${normTarget}`] = result.note;
         setCurrentNote(result.note);
         navigate('generator');
         return;
@@ -310,18 +346,36 @@ export default function App() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131B2E] text-slate-700 dark:text-slate-300 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
-                  title="Return to Lecture Input and Sample Lectures"
+                  title={ui.backToInput}
                 >
-                  <span>← Back to Video Input / New Lecture</span>
+                  <span>{ui.backToInput}</span>
                 </button>
 
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Active Study Notes: <strong className="text-slate-900 dark:text-white font-bold">{currentNote.chapter || currentNote.title}</strong>
+                    {ui.activeNotesLabel} <strong className="text-slate-900 dark:text-white font-bold">{currentNote.chapter || currentNote.title}</strong>
                   </span>
                 </div>
               </div>
+
+              {isTranslating && (
+                <div className="max-w-6xl mx-auto px-4 mb-3">
+                  <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-2.5">
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                    <span>{ui.translatingNote} ({selectedLang})</span>
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <div className="max-w-6xl mx-auto px-4 mb-3">
+                  <div className="p-3 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs flex items-center justify-between gap-2">
+                    <span>{error}</span>
+                    <button type="button" onClick={() => setError(null)} className="font-bold px-2 cursor-pointer">✕</button>
+                  </div>
+                </div>
+              )}
 
               <NotebookNotesView
                 note={currentNote}
@@ -332,7 +386,7 @@ export default function App() {
                 onUpdateNote={handleUpdateNote}
                 theme={theme}
                 isDark={isDark}
-                isLoading={isLoading}
+                isLoading={isLoading || isTranslating}
               />
             </div>
           ) : (
@@ -346,7 +400,7 @@ export default function App() {
                 selectedLang={selectedLang}
                 onChangeLanguage={handleChangeLanguage}
               />
-              <HomepageSections onNavigate={navigate} />
+              <HomepageSections onNavigate={navigate} selectedLang={selectedLang} />
             </>
           )}
         </div>
@@ -385,16 +439,15 @@ export default function App() {
             onGoToGenerator={() => navigate('generator')}
             theme={theme}
             isDark={isDark}
+            selectedLang={selectedLang}
           />
         </div>
       </main>
 
-      {/* Footer with High-Contrast Readable Text and Accessible About / Privacy / Contact Links */}
       <footer className={`border-t py-8 mt-10 mb-16 md:mb-0 transition-colors w-full overflow-hidden ${
         isDark ? 'border-[#23314F] bg-[#131B2E] text-[#E2E8F0]' : 'border-[#E2E8F0] bg-white text-[#1E293B]'
       }`}>
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-5 text-center sm:text-left">
-          {/* Brand */}
           <a
             href="/notes"
             onClick={(e) => {
@@ -411,12 +464,11 @@ export default function App() {
                 OmniStudy AI
               </span>
               <span className="text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 font-semibold font-sans break-words">
-                YouTube Lecture to Student Copy Notes
+                {ui.footerTagline}
               </span>
             </div>
           </a>
 
-          {/* Right: Accessible Links + Exam badges (Wraps gracefully on 360px mobile) */}
           <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-6 w-full sm:w-auto">
             <nav className="flex items-center gap-2 sm:gap-4 flex-wrap justify-center font-sans" aria-label="Footer navigation">
               <button
@@ -425,7 +477,7 @@ export default function App() {
                 aria-label="About OmniStudy AI"
                 className="text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors font-bold text-xs sm:text-[13px] min-h-[44px] px-2.5 py-2 rounded-lg font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
               >
-                About
+                {ui.about}
               </button>
               <span className="text-slate-400 select-none font-bold" aria-hidden="true">·</span>
               <button
@@ -434,7 +486,7 @@ export default function App() {
                 aria-label="Privacy Policy"
                 className="text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors font-bold text-xs sm:text-[13px] min-h-[44px] px-2.5 py-2 rounded-lg font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
               >
-                Privacy
+                {ui.privacy}
               </button>
               <span className="text-slate-400 select-none font-bold" aria-hidden="true">·</span>
               <button
@@ -443,11 +495,10 @@ export default function App() {
                 aria-label="Contact and Support"
                 className="text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors font-bold text-xs sm:text-[13px] min-h-[44px] px-2.5 py-2 rounded-lg font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
               >
-                Contact
+                {ui.contact}
               </button>
             </nav>
 
-            {/* Exam and Students Badges: flex-wrap so it never cuts off on mobile */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 font-semibold font-sans max-w-full">
               <span className="bg-slate-100 dark:bg-slate-800/90 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700">JEE</span>
               <span className="text-slate-400 select-none">•</span>
@@ -459,13 +510,13 @@ export default function App() {
               <span className="text-slate-400 select-none">•</span>
               <span className="bg-slate-100 dark:bg-slate-800/90 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700">College</span>
               <span className="text-slate-400 select-none">•</span>
-              <span className="text-[#2563EB] dark:text-[#60A5FA] font-bold px-1">Made for Students</span>
+              <span className="text-[#2563EB] dark:text-[#60A5FA] font-bold px-1">{ui.madeForStudents}</span>
             </div>
           </div>
         </div>
 
         <p className="text-center text-xs sm:text-[13px] text-slate-800 dark:text-slate-200 mt-4 font-semibold font-sans break-words px-4">
-          Made with ❤️ for students · Developed by <strong className="text-slate-950 dark:text-white font-extrabold">Akanksha Maurya</strong>
+          {ui.footerCredit} <strong className="text-slate-950 dark:text-white font-extrabold">Akanksha Maurya</strong>
         </p>
       </footer>
 

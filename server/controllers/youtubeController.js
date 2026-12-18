@@ -128,7 +128,7 @@ export const processVideo = async (req, res) => {
         const code = generateErr.code || (status === 429 ? 'RATE_LIMIT' : 'GENERATION_FAILED');
         let userMsg = generateErr.message || 'Failed to generate lecture notes.';
         if (status === 429) {
-          userMsg = 'Gemini API quota/rate limit reached. Please wait 30 seconds or try a different API key in ⚙️ Settings.';
+          userMsg = 'AI rate limit reached. Please wait 30 seconds and try again.';
         }
         return res.status(status).json({ error: userMsg, code });
       }
@@ -185,7 +185,7 @@ export const processVideo = async (req, res) => {
       : 500;
     let userMsg = error.message || 'Failed to process YouTube video. Please try again.';
     if (status === 429) {
-      userMsg = 'Gemini API quota exceeded. Please wait a moment or try another API key in ⚙️ Settings.';
+      userMsg = 'AI rate limit exceeded. Please wait a moment and try again.';
     }
     return res.status(status).json({ error: userMsg, code: error.code || 'PROCESS_ERROR' });
   }
@@ -199,13 +199,17 @@ export const translateNote = async (req, res) => {
       return res.status(400).json({ error: 'Note data is required for translation.' });
     }
 
-    if (note.language && note.language.toLowerCase() === targetLanguage.toLowerCase()) {
+    if (
+      note.language &&
+      note.language.toLowerCase() === targetLanguage.toLowerCase() &&
+      note.detectedLanguage !== 'auto'
+    ) {
       return res.json({ success: true, note });
     }
 
-    const cacheKey = `${note.videoId}_${targetLanguage}`;
+    const cacheKey = `${note.videoId || note.title}_${targetLanguage}`;
 
-    if (isMongoConnected()) {
+    if (note.videoId && isMongoConnected()) {
       try {
         const existing = await Note.findOne({ videoId: note.videoId, language: targetLanguage, noteVersion: 2 });
         if (existing) {
@@ -216,12 +220,11 @@ export const translateNote = async (req, res) => {
       return res.json({ success: true, cached: true, note: memoryNotesStore.get(cacheKey) });
     }
 
-    let translatedData;
-    if (PRESET_SAMPLE_DATA[cacheKey]) {
-      translatedData = PRESET_SAMPLE_DATA[cacheKey];
-    } else {
-      translatedData = await translateNoteContent(note, targetLanguage);
-    }
+    const presetEntry = PRESET_SAMPLE_DATA[cacheKey];
+    const hasDistinctPreset = presetEntry && (presetEntry.language || '').toLowerCase() === targetLanguage.toLowerCase();
+    const translatedData = hasDistinctPreset
+      ? presetEntry
+      : await translateNoteContent(note, targetLanguage);
 
     const translatedNote = {
       ...note,

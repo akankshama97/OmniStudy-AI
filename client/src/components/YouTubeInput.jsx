@@ -3,6 +3,7 @@ import {
   ArrowRight, Loader2, Clipboard, AlertCircle, Sparkles, Youtube, Check, ChevronDown, Clock,
   Cpu, Atom, Network, BookOpen, Play, Target, CheckCircle2
 } from 'lucide-react';
+import { getUI } from '../utils/i18n';
 
 const PRESET_ICONS = {
   Cpu,
@@ -113,8 +114,11 @@ export default function YouTubeInput({
   isLoading,
   error,
   theme = 'system',
-  isDark = false
+  isDark = false,
+  selectedLang = 'Hinglish'
 }) {
+  const { hero } = getUI(selectedLang);
+  const progressSteps = hero.steps || PROGRESS_STEPS;
   const [url, setUrl] = useState('');
   const [inputMode, setInputMode] = useState('lecture'); // 'lecture' | 'playlist'
   const [selectedExam, setSelectedExam] = useState('Auto-detect');
@@ -215,22 +219,22 @@ export default function YouTubeInput({
           <div className="w-[500px] max-w-full h-[180px] bg-indigo-400/10 dark:bg-indigo-500/8 rounded-full blur-3xl pointer-events-none" />
         </div>
         <h1 className="relative text-[28px] md:text-[3.5rem] font-extrabold text-[#0F172A] dark:text-[#F8FAFC] font-['Plus_Jakarta_Sans'] tracking-tight leading-[1.2] md:leading-[1.1] text-center mb-4">
-          YouTube Lecture to{' '}
+          {hero.titleLead}{' '}
           <span className="bg-gradient-to-r from-indigo-600 via-blue-500 to-violet-600 bg-clip-text text-transparent">
-            Student Copy Notes
+            {hero.titleHighlight}
           </span>
         </h1>
         <p className="relative text-sm sm:text-base text-[#475569] dark:text-[#94A3B8] font-normal leading-relaxed max-w-xl mx-auto">
-          Paste any YouTube lecture or playlist to auto-extract blackboard notes, diagrams, formulas &amp; solved PYQs.
+          {hero.subtitle}
         </p>
       </div>
 
-      {/* ── Main Input Command Card ── */}
+      {/* Main Input Command Card */}
       <div className="bg-white dark:bg-[#131B2E] p-4 sm:p-5 md:p-7 rounded-[20px] border border-[#E5E7EB] dark:border-[#23314F] shadow-[0_20px_50px_rgba(0,0,0,0.08)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.3)] relative transition-all">
 
         <form onSubmit={handleSubmit} className="space-y-4">
 
-          {/* Mode Switcher — segmented control */}
+          {/* Mode Switcher */}
           <div className="flex items-center flex-nowrap w-full md:w-fit bg-slate-100 dark:bg-slate-900/80 rounded-xl p-1 gap-1 border border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar" role="group" aria-label="Input mode">
             <button
               type="button"
@@ -242,7 +246,7 @@ export default function YouTubeInput({
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium'
               }`}
             >
-              <span className="whitespace-nowrap">🎬 Single Lecture</span>
+              <span className="whitespace-nowrap">{hero.singleLecture}</span>
             </button>
 
             <button
@@ -260,25 +264,19 @@ export default function YouTubeInput({
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium'
               }`}
             >
-              <span className="whitespace-nowrap">📑 Full Playlist / E-Book</span>
-              <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 font-bold leading-none border border-amber-200 dark:border-amber-800 whitespace-nowrap">NEW</span>
+              <span className="whitespace-nowrap">{hero.fullPlaylist}</span>
+              <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 font-bold leading-none border border-amber-200 dark:border-amber-800 whitespace-nowrap">{hero.badgeNew}</span>
             </button>
           </div>
 
-          {/* URL Input Bar & Action Button — perfectly level, straight, equal 50px height */}
           <div className="flex flex-col md:flex-row items-stretch gap-2.5 md:gap-2">
 
-            {/* Input Box: Standalone clean container on mobile, flex-1 on desktop */}
             <div className="flex items-center gap-2.5 flex-1 px-3.5 h-[50px] rounded-xl border border-slate-300 dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:bg-white dark:focus-within:bg-[#0B0F17] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all duration-200 min-w-0">
               <Youtube className="w-5 h-5 text-red-500 shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="url"
-                placeholder={
-                  isPlaylist
-                    ? "Paste YouTube playlist link (e.g. https://www.youtube.com/playlist?list=...)"
-                    : "Paste YouTube video link (e.g. https://www.youtube.com/watch?v=...)"
-                }
+                placeholder={isPlaylist ? hero.placeholderPlaylist : hero.placeholderVideo}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 aria-label={isPlaylist ? "YouTube playlist URL" : "YouTube video URL"}
@@ -286,44 +284,41 @@ export default function YouTubeInput({
                 disabled={isLoading}
               />
 
-              {/* Paste button — perfectly vertically centered */}
               <button
                 type="button"
                 onClick={handlePaste}
                 aria-label="Paste URL from clipboard"
                 className="h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-[#1B2640] hover:bg-slate-100 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 transition-all duration-200 shrink-0 flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                title="Paste from clipboard"
+                title={hero.paste}
               >
                 {copiedPaste ? <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" /> : <Clipboard className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />}
-                <span className="hidden sm:inline text-xs font-medium">{copiedPaste ? 'Pasted!' : 'Paste'}</span>
+                <span className="hidden sm:inline text-xs font-medium">{copiedPaste ? hero.pasted : hero.paste}</span>
               </button>
             </div>
 
-            {/* Primary CTA: Create Copy Notes — matching 50px height, straight & perfectly aligned */}
             <button
               type="submit"
               disabled={isLoading}
-              aria-label={isLoading ? 'Generating notes, please wait' : isPlaylist ? 'Compile E-Book' : 'Create Copy Notes'}
+              aria-label={isLoading ? hero.creatingNotes : isPlaylist ? hero.compileEbook : hero.createNotes}
               className="group w-full md:w-auto h-[50px] px-6 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] hover:from-[#1D4ED8] hover:to-[#1E40AF] md:bg-none md:bg-slate-900 md:hover:bg-slate-800 md:dark:bg-indigo-600 md:dark:hover:bg-indigo-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 md:shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] disabled:opacity-70 transition-all duration-200 whitespace-nowrap cursor-pointer shrink-0 font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#131B2E]"
             >
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>{isPlaylist ? 'Compiling E-Book...' : 'Creating Notes...'}</span>
+                  <span>{isPlaylist ? hero.compilingEbook : hero.creatingNotes}</span>
                 </>
               ) : (
                 <>
-                  <span>{isPlaylist ? 'Compile E-Book' : 'Create Copy Notes'}</span>
+                  <span>{isPlaylist ? hero.compileEbook : hero.createNotes}</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" aria-hidden="true" />
                 </>
               )}
             </button>
           </div>
 
-          {/* ── Exam Selector: 5 visible chips + "More" dropdown — Horizontally scrollable on mobile in one line ── */}
           <div className="flex items-center gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar whitespace-nowrap md:whitespace-normal md:flex-wrap pt-1 w-full pb-1" role="group" aria-label="Select target exam">
             <span className="text-xs sm:text-[13px] font-bold text-slate-700 dark:text-slate-300 mr-0.5 shrink-0 font-sans whitespace-nowrap">
-              Target Exam:
+              {hero.targetExam}
             </span>
 
             {/* Primary chips */}
@@ -361,7 +356,7 @@ export default function YouTubeInput({
                     : 'bg-white dark:bg-[#1B2640] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30'
                 }`}
               >
-                <span>{EXAM_OPTIONS_MORE.includes(selectedExam) ? selectedExam : 'More'}</span>
+                <span>{EXAM_OPTIONS_MORE.includes(selectedExam) ? selectedExam : hero.more}</span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${moreOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
               </button>
 
@@ -396,14 +391,13 @@ export default function YouTubeInput({
             </div>
           </div>
 
-          {/* Free text input if 'Other' is chosen */}
           {selectedExam === 'Other' && (
             <div className="pt-1 animate-fade-slide-up">
               <label htmlFor="other-exam-input" className="sr-only">Type your exam or university</label>
               <input
                 id="other-exam-input"
                 type="text"
-                placeholder="Type your exam / university (e.g. WBJEE, MHT-CET, CAT, State PSC...)"
+                placeholder={hero.otherExamPlaceholder}
                 value={otherExamText}
                 onChange={(e) => setOtherExamText(e.target.value)}
                 className="w-full border border-[#E2E8F0] dark:border-[#23314F] rounded-xl px-3.5 py-2.5 text-xs text-[#0F172A] dark:text-[#F8FAFC] bg-[#F8FAFC] dark:bg-[#0B0F17] focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all duration-200 min-h-[44px]"
@@ -413,44 +407,42 @@ export default function YouTubeInput({
 
         </form>
 
-        {/* ── Stepper Progress Notification ── */}
         {isLoading && (
           <div className="mt-5 p-4 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] animate-fade-slide-up space-y-2.5" role="status" aria-live="polite">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 animate-ping" aria-hidden="true" />
                 <span className="font-bold text-[#0F172A] dark:text-[#F8FAFC]">
-                  Synthesizing Classroom Notes
+                  {hero.synthesizing}
                 </span>
               </div>
               <span className="text-indigo-600 dark:text-indigo-400 text-xs font-bold">
-                Part {stepIdx + 1} of {PROGRESS_STEPS.length}
+                {hero.partOf.replace('{cur}', String((stepIdx % progressSteps.length) + 1)).replace('{total}', String(progressSteps.length))}
               </span>
             </div>
 
             <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-indigo-600 to-violet-500 transition-all duration-500 rounded-full"
-                style={{ width: `${((stepIdx + 1) / PROGRESS_STEPS.length) * 100}%` }}
+                style={{ width: `${(((stepIdx % progressSteps.length) + 1) / progressSteps.length) * 100}%` }}
                 role="progressbar"
-                aria-valuenow={stepIdx + 1}
+                aria-valuenow={(stepIdx % progressSteps.length) + 1}
                 aria-valuemin={1}
-                aria-valuemax={PROGRESS_STEPS.length}
+                aria-valuemax={progressSteps.length}
               />
             </div>
 
             <p className="text-xs text-[#475569] dark:text-[#94A3B8]">
-              → {PROGRESS_STEPS[stepIdx]}
+              → {progressSteps[stepIdx % progressSteps.length]}
             </p>
           </div>
         )}
 
-        {/* ── Error Display ── */}
         {error && (
           <div className="mt-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl p-3.5 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5 animate-fade-slide-up" role="alert">
             <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="flex-1">
-              <span className="font-bold block">Could not generate notes:</span>
+              <span className="font-bold block">{hero.errorTitle}</span>
               <p className="leading-relaxed">{error}</p>
             </div>
           </div>
@@ -458,17 +450,16 @@ export default function YouTubeInput({
 
       </div>
 
-      {/* ── Quick Start Sample Cards Section ── */}
       <div className="mt-10 pt-8 border-t border-slate-200/60 dark:border-slate-800/60">
         <div className="flex items-center justify-between mb-5 px-1">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-indigo-500 dark:text-indigo-400" aria-hidden="true" />
             <h2 className="text-xs sm:text-sm font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest font-sans">
-              Try Sample Lectures — 1-Click Preview
+              {hero.samplesHeading}
             </h2>
           </div>
           <span className="text-xs text-slate-400 dark:text-slate-500 font-medium font-sans hidden sm:inline">
-            Click any card to view notes
+            {hero.samplesHint}
           </span>
         </div>
 

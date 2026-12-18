@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { solveDoubt, solveTimestampTutorApi, fetchTranscriptSnippetApi } from '../services/api';
 import { FormattedText } from '../utils/formatText';
+import { getUI } from '../utils/i18n';
 
 const MULTILINGUAL_QUICK_PROMPTS = {
   English: [
@@ -136,6 +137,7 @@ export default function MultilingualChatbot({
   timestampTutorPrefill = null,
   onClearTimestampPrefill
 }) {
+  const { chat: uiChat } = getUI(selectedLang);
   const getGreeting = (lang) => {
     const l = (lang || 'Hinglish').toLowerCase();
     if (l.includes('hindi')) {
@@ -560,16 +562,16 @@ export default function MultilingualChatbot({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-sm sm:text-base text-[#0F172A] dark:text-[#F8FAFC] font-['Plus_Jakarta_Sans']">
-                {activeMode === 'timestamp' ? 'YouTube Timestamp AI Tutor' : 'AI Multimodal Doubt Solver'}
+                {activeMode === 'timestamp' ? uiChat.titleTimestamp : uiChat.titleGeneral}
               </h3>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 font-bold border border-indigo-200 dark:border-indigo-800 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
-                {activeMode === 'timestamp' ? 'Timestamp Focused Why-Solver' : 'Text + Image Question Solver'}
+                {activeMode === 'timestamp' ? uiChat.badgeTimestamp : uiChat.badgeGeneral}
               </span>
             </div>
 
             <div className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1 flex items-center gap-2 flex-wrap">
-              <span>Context: <strong className="text-[#0F172A] dark:text-[#F8FAFC] truncate max-w-xs inline-block align-bottom">{currentNote ? currentNote.title : 'General Academic Doubt'}</strong></span>
+              <span>{uiChat.contextLabel} <strong className="text-[#0F172A] dark:text-[#F8FAFC] truncate max-w-xs inline-block align-bottom">{currentNote ? currentNote.title : uiChat.generalContextFallback}</strong></span>
             </div>
           </div>
         </div>
@@ -587,7 +589,7 @@ export default function MultilingualChatbot({
               }`}
             >
               <Bot className="w-3.5 h-3.5" />
-              <span>💬 General Doubt</span>
+              <span>{uiChat.modeGeneral}</span>
             </button>
 
             <button
@@ -600,7 +602,7 @@ export default function MultilingualChatbot({
               }`}
             >
               <Clock className="w-3.5 h-3.5" />
-              <span>⏱️ Timestamp Tutor</span>
+              <span>{uiChat.modeTimestamp}</span>
             </button>
           </div>
 
@@ -608,34 +610,33 @@ export default function MultilingualChatbot({
             type="button"
             onClick={handleClearChat}
             className="p-2 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] text-slate-400 hover:text-red-500 hover:bg-slate-50 dark:hover:bg-[#1B2640] transition-all cursor-pointer"
-            title="Clear Conversation"
+            title={uiChat.clearTitle}
           >
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* ── Timestamp Tutor Dedicated Interactive Panel ── */}
+      {/* Timestamp Tutor Panel */}
       {activeMode === 'timestamp' && (
         <div className="mb-4 p-4 sm:p-5 rounded-2xl border bg-gradient-to-b from-amber-500/5 to-transparent border-amber-500/20 dark:border-amber-500/30 shadow-sm animate-fade-slide-up">
           <div className="flex items-center justify-between gap-3 mb-3">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
               <h4 className="font-bold text-sm text-[#0F172A] dark:text-[#F8FAFC] flex items-center gap-1.5">
-                <span>YouTube Specific Timestamp Doubt Resolver</span>
+                <span>{uiChat.tsPanelTitle}</span>
               </h4>
             </div>
             <span className="text-[11px] font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20">
-              Rule-Guided AI Tutor
+              {uiChat.tsPanelBadge}
             </span>
           </div>
 
           <form onSubmit={handleSendTimestampTutor} className="space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {/* Video Title */}
               <div className="md:col-span-2">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 font-mono">
-                  1. Video Title / Topic:
+                  {uiChat.tsVideoLabel}
                 </label>
                 <input
                   type="text"
@@ -646,10 +647,9 @@ export default function MultilingualChatbot({
                 />
               </div>
 
-              {/* Timestamp */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 font-mono">
-                  2. Timestamp (e.g. 12:35):
+                  {uiChat.tsTimeLabel}
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -668,17 +668,16 @@ export default function MultilingualChatbot({
                       title="Fetch transcript from video around this timestamp"
                     >
                       {isFetchingSnippet ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      <span className="hidden sm:inline">Fetch</span>
+                      <span className="hidden sm:inline">{uiChat.tsFetch}</span>
                     </button>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Quick Timestamp Chips from current video */}
             {availableTimestamps.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 shrink-0 font-mono">Suggested Timestamps:</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 shrink-0 font-mono">{uiChat.tsSuggested}</span>
                 {availableTimestamps.map((ts, idx) => (
                   <button
                     key={idx}
@@ -695,30 +694,28 @@ export default function MultilingualChatbot({
               </div>
             )}
 
-            {/* Transcript Snippet */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
-                  3. Transcript Around Timestamp (auto-generated / speech text):
+                  {uiChat.tsTranscriptLabel}
                 </label>
-                <span className="text-[10px] text-slate-400 italic">Typos are handled automatically</span>
+                <span className="text-[10px] text-slate-400 italic">Typos handled automatically</span>
               </div>
               <textarea
                 rows={2}
                 value={tutorTranscript}
                 onChange={(e) => setTutorTranscript(e.target.value)}
-                placeholder="[12:20] teacher: ab hum dekhte hain ki agar mass m ho toh... [12:35] humne formula apply kiya F = ma..."
+                placeholder="[12:20] ... [12:35] F = ma..."
                 className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none focus:border-amber-500 font-mono"
               />
             </div>
 
-            {/* Student Doubt Input & Action */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
               <input
                 type="text"
                 value={tutorDoubt}
                 onChange={(e) => setTutorDoubt(e.target.value)}
-                placeholder="Aapka doubt? (optional: e.g. Teacher ne step 2 me minus sign kyu liya?)"
+                placeholder={uiChat.tsDoubtPlaceholder}
                 className="flex-1 text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none focus:border-amber-500"
               />
 
@@ -834,14 +831,13 @@ export default function MultilingualChatbot({
           <div ref={chatEndRef} />
         </div>
 
-        {/* ── Image Upload Preview Tray ── */}
         {imagePreview && (
           <div className="p-2.5 mb-2 rounded-xl border border-[#2563EB]/40 bg-[#EFF6FF] dark:bg-[#1B2640] flex items-center justify-between gap-3 animate-fade-slide-up">
             <div className="flex items-center gap-2.5">
               <img src={imagePreview} alt="Question preview" className="w-12 h-12 rounded-lg object-cover border border-[#2563EB]/30" />
               <div className="text-xs">
-                <span className="font-bold text-[#0F172A] dark:text-[#F8FAFC] block">Question Photo Attached</span>
-                <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">Ready to solve with lecture context</span>
+                <span className="font-bold text-[#0F172A] dark:text-[#F8FAFC] block">{uiChat.photoAttached}</span>
+                <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">{uiChat.photoReady}</span>
               </div>
             </div>
             <button
@@ -854,15 +850,14 @@ export default function MultilingualChatbot({
           </div>
         )}
 
-        {/* ── Quick Prompt Chips (General Mode) ── */}
         {activeMode === 'general' && (
           <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#23314F] my-2">
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               <span className="text-[10px] uppercase font-bold text-slate-400 shrink-0 font-mono flex items-center gap-1">
                 <Sparkles className="w-3 h-3 text-indigo-500" />
-                <span>Suggested:</span>
+                <span>{uiChat.suggestedLabel}</span>
               </span>
-              {(MULTILINGUAL_QUICK_PROMPTS[selectedLang] || QUICK_PROMPTS).map((item, pIdx) => (
+              {(MULTILINGUAL_QUICK_PROMPTS[selectedLang] || MULTILINGUAL_QUICK_PROMPTS.Hinglish).map((item, pIdx) => (
                 <button
                   key={pIdx}
                   onClick={() => handleSendGeneral(item.prompt)}
@@ -927,10 +922,10 @@ export default function MultilingualChatbot({
             type="text"
             placeholder={
               activeMode === 'timestamp'
-                ? `Is timestamp [${tutorTimestamp || '00:00'}] pe kya doubt hai? Ask in ${selectedLang}...`
+                ? `[${tutorTimestamp || '00:00'}] (${selectedLang})...`
                 : imagePreview
-                ? "Add specific instructions for this photo... (optional)"
-                : `Ask any doubt in ${selectedLang}... (e.g. solve step by step)`
+                ? uiChat.photoPlaceholder
+                : uiChat.inputPlaceholder
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}

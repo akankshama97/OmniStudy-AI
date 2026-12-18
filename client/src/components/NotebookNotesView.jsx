@@ -12,6 +12,7 @@ import DiagramRenderer from './DiagramRenderer';
 import MindMapViewer from './MindMapViewer';
 import { downloadNotePdfApi, updateNoteApi } from '../services/api';
 import { cleanMathSymbols, cleanNoteText, cleanNoteHtml, FormattedText } from '../utils/formatText';
+import { getUI } from '../utils/i18n';
 
 /**
  * Derives 20 high-yield practice MCQs from note concepts if not already persisted
@@ -304,6 +305,7 @@ export default function NotebookNotesView({
     );
   }
 
+  const uiNotes = getUI(selectedLang).notes;
   const notebookRef = useRef(null);
   const [noteFormat, setNoteFormat] = useState('detailed'); // 'detailed' | 'rapid' | 'pyq' | 'cornell'
   const [activeTab, setActiveTab] = useState('notes'); // 'notes' | 'lmr' | 'formulas' | 'mindmap' | 'pyqs' | 'mcqs' | 'mocktest' | 'dashboard'
@@ -2211,65 +2213,59 @@ export default function NotebookNotesView({
               title="Edit notes to correct mistakes, modify definitions, formulas, or headings"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              <span>{isEditing ? 'Cancel Edit' : '✏️ Edit Notes'}</span>
+              <span>{isEditing ? uiNotes.cancelEdit : `✏️ ${uiNotes.editNotes}`}</span>
             </button>
 
-            {/* PDF Download Button */}
             <button
               onClick={handleDownloadPDF}
               disabled={isExportingPDF}
               className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm hover:shadow-md disabled:opacity-60 cursor-pointer active:scale-95"
-              title="Download Handwritten Notes as PDF (Exact layout matching laptop screen)"
+              title="Download Handwritten Notes as PDF"
             >
               <FileDown className={`w-3.5 h-3.5 ${isExportingPDF ? 'animate-bounce' : ''}`} />
-              <span>{isExportingPDF ? 'Generating PDF...' : 'Download PDF'}</span>
+              <span>{isExportingPDF ? 'PDF...' : uiNotes.downloadPdf}</span>
             </button>
 
-            {/* Native Browser Print / Vector PDF Button */}
             <button
               onClick={handlePrintNotes}
               className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs hover:shadow-sm active:scale-95 cursor-pointer"
-              title="Print directly or save as vector PDF using browser print"
+              title="Print or save as vector PDF"
             >
               <Printer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>Print / Save PDF</span>
+              <span>Print</span>
             </button>
 
-            {/* DOCX / Word Export Button */}
             <button
               onClick={handleExportDocx}
               className="px-3.5 py-2 rounded-xl border border-blue-500/30 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs hover:shadow-sm active:scale-95"
-              title="Download Notes as Microsoft Word Document (.doc)"
+              title="Download Notes as Word Document (.doc)"
             >
               {copiedDocx ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <FileText className="w-3.5 h-3.5" />}
-              <span>{copiedDocx ? 'Downloaded DOC!' : 'Download DOC'}</span>
+              <span>{copiedDocx ? '✓ DOC' : uiNotes.exportDoc}</span>
             </button>
 
-
-            {/* Share Notes Modal Trigger Button */}
             <button
               onClick={() => setIsShareModalOpen(true)}
               className="px-3.5 py-2 rounded-xl border border-purple-500/30 bg-purple-50 dark:bg-purple-500/10 hover:bg-purple-100 dark:hover:bg-purple-500/20 text-purple-600 dark:text-purple-400 font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs hover:shadow-sm active:scale-95"
-              title="Share Notes with Classmates via WhatsApp or Link"
+              title="Share Notes"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share</span>
+              <span>{uiNotes.share}</span>
             </button>
           </div>
 
         </div>
 
-        {/* ── Row 1: Dedicated Study Tabs (All Features Restored) ── */}
         <div className="flex items-center gap-2 overflow-x-auto mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#23314F] pb-2 scrollbar-none">
           {[
-            { id: 'notes',     label: '📝 Handwritten Notes',    count: (note?.keyConcepts || []).length },
-            { id: 'lmr',       label: '⚡ 1-Page LMR & Flashcards', count: 0 },
-            { id: 'formulas',  label: '📐 Formula Sheet',        count: (note?.formulas || []).length },
-            { id: 'mindmap',   label: '🧠 Mind Map',              count: (note?.mindMapNodes || []).length },
-            { id: 'pyqs',      label: '🏆 Exam PYQ Hub',         count: (note?.importantPYQs || []).length },
-            { id: 'mcqs',      label: '🎯 Top 20 MCQs',          count: practiceMCQs.length },
-            { id: 'mocktest',  label: '⏱️ Timed Mock Test',      count: 0 },
-            { id: 'dashboard', label: '📊 Progress Dashboard',   count: 0 }
+            { id: 'notes',     label: uiNotes.tabs.notes,     count: (note?.keyConcepts || []).length },
+            { id: 'lmr',       label: uiNotes.tabs.lmr,       count: 0 },
+            { id: 'formulas',  label: uiNotes.tabs.formulas,  count: (note?.formulas || []).length },
+            { id: 'mindmap',   label: uiNotes.tabs.mindmap,   count: (note?.mindMapNodes || []).length },
+            { id: 'pyqs',      label: uiNotes.tabs.pyqs,      count: (note?.importantPYQs || []).length },
+            { id: 'mcqs',      label: uiNotes.tabs.mcqs,      count: practiceMCQs.length },
+            { id: 'mocktest',  label: uiNotes.tabs.mocktest,  count: 0 },
+            { id: 'dashboard', label: uiNotes.tabs.dashboard, count: 0 }
           ].map(tab => (
             <button
               key={tab.id}
@@ -2298,12 +2294,11 @@ export default function NotebookNotesView({
             
             <div className="flex items-center justify-between gap-3 flex-wrap">
               
-              {/* In-Notes Search Input */}
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 flex-1 max-w-md">
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <input
                   type="text"
-                  placeholder="Search concepts, derivations, blackboard text..."
+                  placeholder={uiNotes.searchPlaceholder}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="bg-transparent text-xs text-[#0F172A] dark:text-[#F8FAFC] placeholder-slate-400 focus:outline-none w-full"
@@ -2318,10 +2313,9 @@ export default function NotebookNotesView({
                 )}
               </div>
 
-              {/* Font Size & Handwriting Toggle */}
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs">
-                  <span className="text-[11px] font-semibold text-slate-500 mr-1">Font:</span>
+                  <span className="text-[11px] font-semibold text-slate-500 mr-1">{uiNotes.fontLabel}</span>
                   <button
                     onClick={() => setHandwritingStyle('clean')}
                     className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
@@ -2330,7 +2324,7 @@ export default function NotebookNotesView({
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                     }`}
                   >
-                    Clean
+                    {uiNotes.fontClean}
                   </button>
                   <button
                     onClick={() => setHandwritingStyle('handwritten')}
@@ -2340,7 +2334,7 @@ export default function NotebookNotesView({
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                     }`}
                   >
-                    ✍️ Kalam
+                    {uiNotes.fontKalam}
                   </button>
 
                   <span className="text-slate-300 dark:text-slate-700 mx-1">|</span>
@@ -2372,15 +2366,15 @@ export default function NotebookNotesView({
               <div className="flex items-center gap-2">
                 <span className="flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400 font-mono text-xs">
                   <Flame className="w-4 h-4 fill-amber-500 text-amber-500 animate-bounce" />
-                  <span>{streakDays} DAYS STUDY STREAK!</span>
+                  <span>{streakDays} {uiNotes.streakBanner}</span>
                 </span>
                 <span className="text-slate-400 hidden sm:inline">•</span>
-                <span className="text-slate-600 dark:text-slate-300 hidden sm:inline">Daily Active Recall Mode</span>
+                <span className="text-slate-600 dark:text-slate-300 hidden sm:inline">{uiNotes.activeRecall}</span>
               </div>
 
               <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-slate-500">Mastery:</span>
+                  <span className="text-[11px] font-mono text-slate-500">{uiNotes.mastery}</span>
                   <div className="w-24 sm:w-32 bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
                     <div
                       className="bg-emerald-500 h-2 rounded-full transition-all duration-300"
@@ -2425,13 +2419,13 @@ export default function NotebookNotesView({
                 <span className="text-2xl animate-bounce">✏️</span>
                 <div>
                   <h4 className="font-extrabold text-xs sm:text-sm text-amber-950 dark:text-amber-100 flex items-center gap-1.5">
-                    <span>Note Editing Mode Active • सम्पादन मोड चालू है</span>
+                    <span>{uiNotes.editModeTitle}</span>
                     <span className="text-[10px] font-mono font-bold bg-amber-500 text-slate-950 px-2 py-0.5 rounded-full">
                       LIVE
                     </span>
                   </h4>
                   <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
-                    Click and edit any heading, definition, point, or formula to fix errors directly.
+                    {uiNotes.editModeSub}
                   </p>
                 </div>
               </div>
@@ -2442,7 +2436,7 @@ export default function NotebookNotesView({
                   className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition-all cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Add New Topic</span>
+                  <span>{uiNotes.addTopic}</span>
                 </button>
                 <button
                   type="button"
@@ -2450,7 +2444,7 @@ export default function NotebookNotesView({
                   className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Save Changes (सेव करें)</span>
+                  <span>{uiNotes.saveChanges}</span>
                 </button>
                 <button
                   type="button"
@@ -2541,10 +2535,10 @@ export default function NotebookNotesView({
                 <div className="flex items-center gap-2">
                   <span className="text-slate-700 dark:text-slate-300 font-bold text-xs font-mono uppercase tracking-wider flex items-center gap-1.5">
                     <Bookmark className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Topic Index (Jump to Section)</span>
+                    <span>{uiNotes.topicIndex}</span>
                   </span>
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
-                    {(note.keyConcepts || []).length} Topics
+                    {(note.keyConcepts || []).length} {uiNotes.topicsCount}
                   </span>
                 </div>
                 <button
@@ -2553,7 +2547,7 @@ export default function NotebookNotesView({
                   className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
                   title="Collapse Table of Contents"
                 >
-                  <span>{isTOCCollapsed ? 'Expand' : 'Collapse'}</span>
+                  <span>{isTOCCollapsed ? uiNotes.expand : uiNotes.collapse}</span>
                   {isTOCCollapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -2599,7 +2593,7 @@ export default function NotebookNotesView({
                 </div>
               )}
               <div className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 font-mono">
-                01. LECTURE OVERVIEW &amp; CONTEXT
+                {uiNotes.secOverview}
               </div>
               {isEditing ? (
                 <div>
@@ -2624,7 +2618,7 @@ export default function NotebookNotesView({
               {activeNote.quickSummary && activeNote.quickSummary.length > 0 && (
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 my-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2 font-mono flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> High-Yield Key Takeaways
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> {uiNotes.keyTakeaways}
                   </h4>
                   <ul className="space-y-1.5">
                     {activeNote.quickSummary.map((item, idx) => (
@@ -2641,7 +2635,7 @@ export default function NotebookNotesView({
             {/* ── Key Concepts (Student Copy Layout) ── */}
             <div className="space-y-5 pt-3 border-t border-dashed border-slate-200 dark:border-slate-800">
               <div className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 font-mono">
-                02. TOPIC-WISE CONCEPT COPY &amp; DERIVATIONS
+                {uiNotes.secConcepts}
               </div>
 
               {filteredConcepts.map((concept, idx) => {

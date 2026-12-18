@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Search, GraduationCap, FileSpreadsheet, Calculator,
   Loader2, Sparkles, Download, Copy, Check, ChevronDown,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { searchPYQs, solvePYQPdfApi, translateNoteApi } from '../services/api';
 import { FormattedText } from '../utils/formatText';
+import { getUI, normalizeLangKey } from '../utils/i18n';
 import NotebookNotesView from './NotebookNotesView';
 
 const POPULAR_SUBJECTS = [
@@ -52,7 +53,9 @@ export default function PYQFormulaHub({
   isDark = false,
   onAskDoubtAboutTopic
 }) {
-  const [hubMode, setHubMode] = useState('upload'); // 'upload' | 'search'
+  const { pyq: uiPyq } = getUI(selectedLang);
+  const [hubMode, setHubMode] = useState('upload');
+  const prevTopLangRef = useRef(selectedLang);
 
   // Topic Search State
   const [topic, setTopic] = useState('');
@@ -136,21 +139,40 @@ export default function PYQFormulaHub({
     }
   };
 
-  const handleTranslateSolvedPaper = async (newLang) => {
-    if (onChangeLanguage) onChangeLanguage(newLang);
+  const handleTranslateSolvedPaper = async (newLang, syncParent = true) => {
+    if (syncParent && onChangeLanguage) onChangeLanguage(newLang);
     if (!solvedPaper) return;
+    if (normalizeLangKey(solvedPaper.language) === normalizeLangKey(newLang)) return;
     try {
       setPdfLoading(true);
+      setPdfError(null);
       const res = await translateNoteApi(solvedPaper, newLang);
       if (res?.success && res?.note) {
-        setSolvedPaper({ ...res.note, isPYQPaper: true, sourceFileName: solvedPaper.sourceFileName });
+        setSolvedPaper({
+          ...res.note,
+          isPYQPaper: true,
+          detectedLanguage: newLang,
+          sourceFileName: solvedPaper.sourceFileName
+        });
       }
     } catch (err) {
-      console.warn('Solved paper translation notice:', err.message);
+      setPdfError(err.response?.data?.error || err.message || 'Could not translate solved paper.');
     } finally {
       setPdfLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (prevTopLangRef.current === selectedLang) return;
+    prevTopLangRef.current = selectedLang;
+
+    if (solvedPaper && normalizeLangKey(solvedPaper.language) !== normalizeLangKey(selectedLang)) {
+      handleTranslateSolvedPaper(selectedLang, false);
+    }
+    if (result && (result.topic || topic)) {
+      handleSearch(null, result.topic || topic, result.examOrUniversity || exam);
+    }
+  }, [selectedLang]);
 
   const handleSearch = async (e, customTopic, customExam) => {
     if (e) e.preventDefault();
@@ -193,7 +215,6 @@ export default function PYQFormulaHub({
     setTimeout(() => setCopiedFormula(null), 2000);
   };
 
-  // If a solved PYQ paper is active in Upload mode, show the full Handwritten Notebook Solution Copy
   if (hubMode === 'upload' && solvedPaper) {
     return (
       <div className="max-w-6xl mx-auto my-4 sm:my-6 px-2 sm:px-4">
@@ -205,26 +226,26 @@ export default function PYQFormulaHub({
               className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131B2E] text-slate-700 dark:text-slate-200 hover:border-indigo-500 flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Upload Another PYQ PDF</span>
+              <span>{uiPyq.newPdfBtn}</span>
             </button>
             <div className="text-xs">
               <span className="font-bold text-indigo-900 dark:text-indigo-200 block">
-                ✍️ Handwritten Solutions Ready ({solvedPaper.keyConcepts?.length || 0} Questions Solved)
+                ✍️ {uiPyq.solvedHeading} ({solvedPaper.keyConcepts?.length || 0})
               </span>
               <span className="text-[11px] text-indigo-700 dark:text-indigo-300 font-mono">
-                Source: {solvedPaper.sourceFileName || 'Uploaded Question Paper'}
+                {uiPyq.solvedForFile}: {solvedPaper.sourceFileName || 'PDF'}
               </span>
             </div>
           </div>
 
           <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-            Click &ldquo;Download PDF&rdquo; below for Handwritten Answer Sheet PDF
+            {solvedPaper.language || selectedLang}
           </span>
         </div>
 
         <NotebookNotesView
           note={solvedPaper}
-          selectedLang={solvedPaper.detectedLanguage || (pdfSolutionLang !== 'auto' ? pdfSolutionLang : 'English')}
+          selectedLang={selectedLang}
           isLoading={pdfLoading}
           onChangeLanguage={handleTranslateSolvedPaper}
           onAskDoubtAboutTopic={onAskDoubtAboutTopic}
@@ -239,22 +260,20 @@ export default function PYQFormulaHub({
   return (
     <div className="max-w-6xl mx-auto my-6 sm:my-8 px-3 sm:px-4">
 
-      {/* Header */}
       <div className="text-center mb-6 sm:mb-8">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 text-xs font-semibold mb-2.5">
           <GraduationCap className="w-4 h-4" />
-          <span>PYQ Paper Solver &amp; Formula Engine</span>
+          <span>{uiPyq.badge}</span>
         </div>
 
         <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight mb-2 text-[#0F172A] dark:text-[#F8FAFC] font-['Plus_Jakarta_Sans']">
-          PYQ PDF to Handwritten Solutions &amp; Formula Hub
+          {uiPyq.heading}
         </h2>
 
         <p className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm md:text-base max-w-2xl mx-auto">
-          Upload any Previous Year Question Paper PDF to generate complete, detailed handwritten-style answers with diagrams, or search topic-wise PYQs.
+          {uiPyq.subheading}
         </p>
 
-        {/* Mode Switcher */}
         <div className="mt-5 flex flex-col sm:inline-flex sm:flex-row items-stretch sm:items-center w-full sm:w-auto bg-slate-100 dark:bg-slate-900/80 p-1 rounded-xl border border-slate-200 dark:border-slate-800 gap-1">
           <button
             type="button"
@@ -266,8 +285,8 @@ export default function PYQFormulaHub({
             }`}
           >
             <PenTool className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">📄 Upload PYQ PDF → Handwritten Solutions</span>
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">NEW</span>
+            <span className="truncate">{uiPyq.tabUpload}</span>
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">{uiPyq.newTag}</span>
           </button>
 
           <button
@@ -280,7 +299,7 @@ export default function PYQFormulaHub({
             }`}
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
-            <span>🔍 Search Topic PYQs &amp; Formulas</span>
+            <span>{uiPyq.tabSearch}</span>
           </button>
         </div>
       </div>
@@ -329,7 +348,7 @@ export default function PYQFormulaHub({
                   {selectedFile.name}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Ready for detailed handwritten solving
+                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • {uiPyq.readyTag}
                 </div>
                 <button
                   type="button"
@@ -340,7 +359,7 @@ export default function PYQFormulaHub({
                   }}
                   className="mt-1 px-3 py-1 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1"
                 >
-                  <X className="w-3.5 h-3.5" /> Remove File
+                  <X className="w-3.5 h-3.5" /> {uiPyq.removeFile}
                 </button>
               </div>
             ) : (
@@ -349,24 +368,23 @@ export default function PYQFormulaHub({
                   <Upload className="w-6 h-6" />
                 </div>
                 <div className="font-bold text-sm sm:text-base text-slate-900 dark:text-white">
-                  Click to Upload or Drag &amp; Drop PYQ Question Paper PDF
+                  {uiPyq.dropTitle}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md">
-                  Supports digital &amp; scanned PDFs (.pdf) or photos (.png, .jpg, .webp) up to 15 MB. Every question gets step-by-step handwritten copy solutions &amp; SVG diagrams!
+                  {uiPyq.dropSub}
                 </p>
               </div>
             )}
           </div>
 
-          {/* Exam / University Tag + Language Info */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:border-indigo-500">
               <label className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block mb-1">
-                Exam / University Pattern (Optional)
+                {uiPyq.examPatternLabel}
               </label>
               <input
                 type="text"
-                placeholder="e.g. AKTU B.Tech, CBSE 12th, GATE, JEE Main (or auto-detect)"
+                placeholder={uiPyq.examPatternPlaceholder}
                 value={uploadExam}
                 onChange={(e) => setUploadExam(e.target.value)}
                 className="w-full bg-transparent text-sm text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none placeholder-slate-400 dark:placeholder-slate-500"
@@ -376,7 +394,7 @@ export default function PYQFormulaHub({
             <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] flex items-center justify-between gap-3">
               <div className="flex-1 min-w-0">
                 <label htmlFor="pyq-pdf-lang" className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block mb-1">
-                  Solution Language
+                  {uiPyq.solutionLangLabel}
                 </label>
                 <select
                   id="pyq-pdf-lang"
@@ -384,7 +402,7 @@ export default function PYQFormulaHub({
                   onChange={(e) => setPdfSolutionLang(e.target.value)}
                   className="w-full bg-transparent text-sm font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none cursor-pointer"
                 >
-                  <option value="auto" className="bg-white dark:bg-[#131B2E]">Same as Uploaded PDF (Auto-detect)</option>
+                  <option value="auto" className="bg-white dark:bg-[#131B2E]">{uiPyq.autoLangOption}</option>
                   <option value="English" className="bg-white dark:bg-[#131B2E]">English</option>
                   <option value="Hindi" className="bg-white dark:bg-[#131B2E]">Hindi (हिंदी)</option>
                   <option value="Hinglish" className="bg-white dark:bg-[#131B2E]">Hinglish</option>
@@ -397,7 +415,7 @@ export default function PYQFormulaHub({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-            <span className="text-xs text-[#64748B] dark:text-[#94A3B8] shrink-0 font-medium">Quick Exam:</span>
+            <span className="text-xs text-[#64748B] dark:text-[#94A3B8] shrink-0 font-medium">{uiPyq.quickExam}</span>
             {SAMPLE_EXAMS.map((item, idx) => (
               <button
                 key={idx}
@@ -419,10 +437,10 @@ export default function PYQFormulaHub({
               <Loader2 className="w-5 h-5 animate-spin text-indigo-600 shrink-0" />
               <div>
                 <div className="font-bold text-slate-900 dark:text-white">
-                  Reading every page of {selectedFile?.name} &amp; writing detailed handwritten solutions...
+                  {selectedFile?.name ? `${selectedFile.name} — ` : ''}{uiPyq.readingPdf}
                 </div>
                 <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                  Extracting all questions, derivations, numerical steps, formulas, and exam-copy SVG diagrams (usually takes 15–40 seconds).
+                  {uiPyq.readingPdfSub}
                 </div>
               </div>
             </div>
@@ -444,12 +462,12 @@ export default function PYQFormulaHub({
               {pdfLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-white" />
-                  <span>Generating Handwritten Solutions...</span>
+                  <span>{uiPyq.generatingBtn}</span>
                 </>
               ) : (
                 <>
                   <PenTool className="w-4 h-4" />
-                  <span>✍️ Generate Handwritten Detailed Solutions</span>
+                  <span>{uiPyq.generateBtn}</span>
                 </>
               )}
             </button>
@@ -457,9 +475,6 @@ export default function PYQFormulaHub({
         </form>
       )}
 
-      {/* ══════════════════════════════════════════════════════
-          MODE 2: SEARCH TOPIC PYQS & FORMULAS
-         ══════════════════════════════════════════════════════ */}
       {hubMode === 'search' && (
         <>
           <form
@@ -469,11 +484,11 @@ export default function PYQFormulaHub({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:bg-white dark:focus-within:bg-[#0B0F17] focus-within:border-indigo-500">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block mb-1">
-                  Subject or Topic Name *
+                  {uiPyq.topicLabel}
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Newton's Laws, Binary Trees, Chemical Bonding, Calculus"
+                  placeholder={uiPyq.topicPlaceholder}
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   className="w-full bg-transparent text-sm text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none placeholder-slate-400 dark:placeholder-slate-500"
@@ -483,11 +498,11 @@ export default function PYQFormulaHub({
 
               <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:bg-white dark:focus-within:bg-[#0B0F17] focus-within:border-indigo-500">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block mb-1">
-                  Target Exam / University
+                  {uiPyq.targetExamLabel}
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. JEE Main, NEET, CBSE 12th, GATE, AKTU B.Tech"
+                  placeholder={uiPyq.targetExamPlaceholder}
                   value={exam}
                   onChange={(e) => setExam(e.target.value)}
                   className="w-full bg-transparent text-sm text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none placeholder-slate-400 dark:placeholder-slate-500"
@@ -496,7 +511,7 @@ export default function PYQFormulaHub({
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-              <span className="text-xs text-[#64748B] dark:text-[#94A3B8] shrink-0 font-medium">Quick Exam:</span>
+              <span className="text-xs text-[#64748B] dark:text-[#94A3B8] shrink-0 font-medium">{uiPyq.quickExam}</span>
               {SAMPLE_EXAMS.map((item, idx) => (
                 <button
                   key={idx}
@@ -529,12 +544,12 @@ export default function PYQFormulaHub({
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    <span>Searching...</span>
+                    <span>{uiPyq.searchingBtn}</span>
                   </>
                 ) : (
                   <>
                     <Search className="w-4 h-4" />
-                    <span>Search TOP PYQs &amp; Formulas</span>
+                    <span>{uiPyq.searchBtn}</span>
                   </>
                 )}
               </button>
@@ -614,7 +629,7 @@ export default function PYQFormulaHub({
                 <div className="p-6 md:p-8 rounded-2xl border shadow-sm bg-white dark:bg-[#131B2E] border-[#E2E8F0] dark:border-[#23314F] text-[#0F172A] dark:text-[#F8FAFC]">
                   <div className="flex items-center gap-2 mb-6">
                     <Calculator className="w-5 h-5 text-[#2563EB] dark:text-[#60A5FA]" />
-                    <h3 className="text-xl font-bold font-['Plus_Jakarta_Sans']">Formula Cheat Sheet</h3>
+                    <h3 className="text-xl font-bold font-['Plus_Jakarta_Sans']">{uiPyq.formulasHeading}</h3>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -631,7 +646,7 @@ export default function PYQFormulaHub({
                             className="text-[10px] px-2 py-0.5 rounded bg-[#EFF6FF] dark:bg-[#3B82F6]/20 text-[#2563EB] dark:text-[#60A5FA] font-mono flex items-center gap-1"
                           >
                             {copiedFormula === idx ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                            <span>{copiedFormula === idx ? 'Copied' : 'Copy'}</span>
+                            <span>{copiedFormula === idx ? uiPyq.copied : uiPyq.copy}</span>
                           </button>
                         </div>
 
@@ -657,10 +672,10 @@ export default function PYQFormulaHub({
                     <div className="flex items-center gap-2">
                       <FileSpreadsheet className="w-5 h-5 text-amber-500" />
                       <h3 className="text-xl font-bold text-[#0F172A] dark:text-[#F8FAFC]">
-                        Target Exam Questions &amp; Solutions
+                        {uiPyq.pyqListHeading}
                       </h3>
                     </div>
-                    <span className="text-xs font-mono font-bold text-amber-500">{result.pyqs.length} Verified</span>
+                    <span className="text-xs font-mono font-bold text-amber-500">{result.pyqs.length} {uiPyq.verified}</span>
                   </div>
 
                   <div className="space-y-4">
@@ -717,14 +732,14 @@ export default function PYQFormulaHub({
 
                             <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
                               <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                                {chosenOpt !== undefined ? `Answer: ${pyq.correctAnswer}` : 'Click option to test'}
+                                {chosenOpt !== undefined ? `${uiPyq.answerPrefix} ${pyq.correctAnswer}` : uiPyq.clickOptionHint}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => toggleSolution(idx)}
                                 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1 cursor-pointer"
                               >
-                                <span>{isExpanded ? 'Hide Solution' : 'View Solution'}</span>
+                                <span>{isExpanded ? uiPyq.hideSolution : uiPyq.viewSolution}</span>
                                 {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                               </button>
                             </div>
@@ -733,7 +748,7 @@ export default function PYQFormulaHub({
                           {isExpanded && (
                             <div className="p-5 pt-3 border-t border-[#E2E8F0] dark:border-[#23314F] bg-white dark:bg-[#131B2E]">
                               <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 block mb-2">
-                                Step-by-Step Marking Scheme Solution:
+                                {uiPyq.markingScheme}
                               </span>
                               <div className="text-xs sm:text-sm font-sans whitespace-pre-wrap leading-relaxed bg-[#F8FAFC] dark:bg-[#0B0F17] p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
                                 <FormattedText text={pyq.solution} />
@@ -741,7 +756,7 @@ export default function PYQFormulaHub({
 
                               {pyq.shortTrick && (
                                 <div className="mt-2.5 p-3 rounded-xl bg-orange-500/10 border border-orange-500/30 text-xs font-semibold text-orange-700 dark:text-orange-400">
-                                  ⚡ <strong>Short Trick / Elimination:</strong> <FormattedText text={pyq.shortTrick} />
+                                  ⚡ <strong>{uiPyq.shortTrick}</strong> <FormattedText text={pyq.shortTrick} />
                                 </div>
                               )}
                             </div>

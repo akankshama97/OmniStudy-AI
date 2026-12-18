@@ -164,7 +164,7 @@ export async function executeGeminiPrompt(prompt, imagePart = null, isJson = tru
       cachedWorkingModel = null;
 
       if (/API_KEY_INVALID|API key not valid|API key expired/i.test(apiMsg)) {
-        const authErr = new Error('Invalid or expired Gemini API Key. Please check your key in ⚙️ Settings or server/.env.local.');
+        const authErr = new Error('Invalid or expired Gemini API Key configured on server.');
         authErr.status = 401;
         authErr.code = 'INVALID_API_KEY';
         throw authErr;
@@ -1810,67 +1810,126 @@ Include 6 to 8 distinct questions.`;
 };
 
 /**
- * Translates and adapts an existing study note into target language (Hinglish, Hindi, or English).
+ * Translates an existing study note into Hinglish, Hindi, or English using parallel batches.
  */
 export const translateNoteContent = async (note, targetLanguage = 'Hindi') => {
-  const langInstruction = targetLanguage.toLowerCase() === 'hindi'
-    ? 'Translate into natural, clear Hindi (Devanagari script). Keep mathematical expressions, formulas, and standard technical acronyms in English notation.'
-    : targetLanguage.toLowerCase() === 'english'
-    ? 'Translate into crystal-clear academic English suitable for exams.'
-    : 'Translate into engaging conversational Hinglish (Hindi in Roman script + English technical terms).';
+  const normTarget = targetLanguage.toLowerCase().includes('hindi')
+    ? 'Hindi'
+    : targetLanguage.toLowerCase().includes('eng')
+    ? 'English'
+    : 'Hinglish';
 
-  const prompt = `You are an expert bilingual academic translator and notes educator.
-Translate the following study note into ${targetLanguage}:
-Original Note Title: "${note.title}"
-Language Requirement: ${langInstruction}
+  const langInstruction = normTarget === 'Hindi'
+    ? 'Translate all prose into natural Hindi (Devanagari script). Keep mathematical symbols, equations, code identifiers, and standard technical terms readable.'
+    : normTarget === 'English'
+    ? 'Translate all prose into crystal-clear academic English suitable for university/competitive exams.'
+    : 'Translate all prose into natural, easy Hinglish (conversational Hindi written in Roman script + English technical terms).';
 
-Original Note Data (JSON):
-${JSON.stringify({
-  title: note.title,
-  chapter: note.chapter,
-  subject: note.subject,
-  targetExam: note.targetExam,
-  teachingStyle: note.teachingStyle,
-  overview: note.overview,
-  cueColumn: note.cueColumn,
-  quickSummary: note.quickSummary,
-  keyConcepts: (note.keyConcepts || []).map(c => ({
-    ...c,
-    diagram: c.diagram ? { heading: c.diagram.heading, description: c.diagram.description, type: c.diagram.type, timestamp: c.diagram.timestamp } : null
-  })),
-  formulas: note.formulas,
-  importantPYQs: note.importantPYQs,
-  practiceMCQs: note.practiceMCQs,
-  mindMapNodes: note.mindMapNodes,
-  shortcutsAndTricks: note.shortcutsAndTricks,
-  commonMistakes: note.commonMistakes
-}, null, 2)}
+  const metaPayload = {
+    title: note.title || '',
+    chapter: note.chapter || '',
+    subject: note.subject || '',
+    targetExam: note.targetExam || '',
+    teachingStyle: note.teachingStyle || '',
+    overview: note.overview || '',
+    cueColumn: note.cueColumn || [],
+    quickSummary: note.quickSummary || [],
+    formulas: note.formulas || [],
+    importantPYQs: note.importantPYQs || [],
+    mindMapNodes: note.mindMapNodes || [],
+    shortcutsAndTricks: note.shortcutsAndTricks || [],
+    commonMistakes: note.commonMistakes || []
+  };
 
-Strict Translation Rules:
-1. Preserve all mathematical formulas exactly as they are.
-2. Translate all headings, definitions, bullet points, derivations, solved examples, PYQ questions, and answers into ${targetLanguage}.
-3. Return STRICT JSON ONLY matching the identical structure.`;
+  const translateChunkPrompt = (label, data) => `You are an expert bilingual academic translator.
+Target Language: ${normTarget}
+Rule: ${langInstruction}
+- Preserve JSON keys, mathematical formulas/KaTeX notation, numbers, timestamps, and arrays/object shapes verbatim.
+- Translate ONLY natural-language text values (headings, definitions, bullet points, derivations, examples, tips, PYQs, table cells).
+- Return STRICT VALID JSON ONLY matching the exact structure of the input "${label}".
 
-  const rawResponse = await executeGeminiPrompt(prompt, null, true, { temperature: 0.25, maxOutputTokens: 32768 });
-  const parsed = cleanAndParseJSON(rawResponse);
+Input JSON:
+${JSON.stringify(data)}`;
 
-  // Re-attach original rich SVGs to translated concepts so diagrams are never lost!
-  if (Array.isArray(parsed.keyConcepts) && Array.isArray(note.keyConcepts)) {
-    parsed.keyConcepts = parsed.keyConcepts.map((kc, idx) => {
-      const orig = note.keyConcepts[idx];
-      if (orig?.diagram?.svg_or_mermaid) {
-        kc.diagram = {
+  const concepts = Array.isArray(note.keyConcepts) ? note.keyConcepts : [];
+  const conceptBatches = [];
+  for (let i = 0; i < concepts.length; i += 4) {
+    const slice = concepts.slice(i, i + 4).map((c) => ({
+      ...c,
+      diagram: c.diagram
+        ? {
+            heading: c.diagram.heading || '',
+            description: c.diagram.description || '',
+            type: c.diagram.type || 'svg',
+            timestamp: c.diagram.timestamp || ''
+          }
+        : null
+    }));
+    conceptBatches.push(slice);
+  }
+
+  const mcqs = Array.isArray(note.practiceMCQs) ? note.practiceMCQs : [];
+
+  const tasks = [
+    executeGeminiPrompt(translateChunkPrompt('metadata', metaPayload), null, true, { temperature: 0.2, maxOutputTokens: 16384 })
+      .then((raw) => cleanAndParseJSON(raw)),
+    ...conceptBatches.map((batch) =>
+      executeGeminiPrompt(translateChunkPrompt('keyConcepts', { keyConcepts: batch }), null, true, { temperature: 0.2, maxOutputTokens: 16384 })
+        .then((raw) => {
+          const obj = cleanAndParseJSON(raw);
+          return Array.isArray(obj) ? obj : (obj.keyConcepts || batch);
+        })
+    ),
+    mcqs.length > 0
+      ? executeGeminiPrompt(translateChunkPrompt('practiceMCQs', { practiceMCQs: mcqs }), null, true, { temperature: 0.2, maxOutputTokens: 12288 })
+          .then((raw) => {
+            const obj = cleanAndParseJSON(raw);
+            return Array.isArray(obj) ? obj : (obj.practiceMCQs || mcqs);
+          })
+          .catch(() => mcqs)
+      : Promise.resolve([])
+  ];
+
+  const [translatedMeta, ...rest] = await Promise.all(tasks);
+  const translatedMcqs = rest.pop() || [];
+  const flatConcepts = rest.flat().map((kc, idx) => {
+    const orig = concepts[idx];
+    if (orig?.diagram?.svg_or_mermaid) {
+      return {
+        ...kc,
+        diagram: {
           ...(kc.diagram || {}),
           ...orig.diagram,
           heading: kc.diagram?.heading || orig.diagram.heading,
           description: kc.diagram?.description || orig.diagram.description
-        };
-      }
-      return kc;
-    });
-  }
+        }
+      };
+    }
+    return kc;
+  });
 
-  return validateAndHealNoteSchema(parsed, note.title, targetLanguage, note.targetExam);
+  const combined = {
+    ...note,
+    ...translatedMeta,
+    keyConcepts: flatConcepts.length > 0 ? flatConcepts : concepts,
+    practiceMCQs: Array.isArray(translatedMcqs) && translatedMcqs.length > 0 ? translatedMcqs : mcqs
+  };
+
+  const healed = validateAndHealNoteSchema(combined, combined.title || note.title, normTarget, note.targetExam);
+  return {
+    ...healed,
+    noteVersion: 2,
+    language: normTarget,
+    videoId: note.videoId,
+    videoUrl: note.videoUrl,
+    channelTitle: note.channelTitle,
+    isPlaylist: note.isPlaylist,
+    isEBook: note.isEBook,
+    isPYQPaper: note.isPYQPaper,
+    sourceFileName: note.sourceFileName,
+    units: note.units,
+    totalUnits: note.totalUnits
+  };
 };
 
 /**

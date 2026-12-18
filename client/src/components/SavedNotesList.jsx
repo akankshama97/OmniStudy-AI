@@ -5,8 +5,10 @@ import {
 } from 'lucide-react';
 import { fetchSavedNotes, clearAllSavedNotes, deleteSavedNote } from '../services/api';
 import { SAMPLE_NOTES } from '../services/sampleNotes';
+import { getUI } from '../utils/i18n';
 
-export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 'system', isDark = false }) {
+export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 'system', isDark = false, selectedLang = 'Hinglish' }) {
+  const { saved } = getUI(selectedLang);
   const [notes, setNotes] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -142,7 +144,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                 className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-2 shadow-sm transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{clearing ? 'Clearing...' : 'Yes, Clear All History'}</span>
+                <span>{clearing ? saved.clearing : saved.confirmClearAll}</span>
               </button>
             </div>
           </div>
@@ -156,11 +158,11 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
             <div className="flex items-center gap-2 mb-1">
               <Library className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
               <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] font-['Plus_Jakarta_Sans']">
-                My Digital Study Library
+                {saved.heading}
               </h2>
             </div>
             <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-              Access saved YouTube copy notes, formulas, and TOP 5 PYQ collections
+              {saved.subheading}
             </p>
           </div>
 
@@ -170,11 +172,11 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                 type="button"
                 onClick={() => setShowClearConfirm(true)}
                 disabled={clearing}
-                title="Delete all saved lecture notes"
+                title={saved.clearHistory}
                 className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/40 text-xs font-semibold flex items-center gap-2 transition-all shadow-sm"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear History</span>
+                <span>{saved.clearHistory}</span>
               </button>
             )}
 
@@ -183,7 +185,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
               className="px-3.5 py-2 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-white dark:bg-[#131B2E] text-[#0F172A] dark:text-[#F8FAFC] text-xs font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-[#1B2640] transition-all shadow-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <span>{saved.refresh}</span>
             </button>
           </div>
         </div>
@@ -191,10 +193,10 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
         {/* Productivity Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           {[
-            { label: "Lectures Saved", value: notes.length, icon: BookOpen },
-            { label: "Formulas Mastered", value: totalFormulas, icon: Zap },
-            { label: "Exam PYQs Curated", value: totalPYQs, icon: Award },
-            { label: "Study Time Saved", value: `${(notes.length * 1.8).toFixed(1)} hrs`, icon: Clock }
+            { label: saved.lecturesSaved, value: notes.length, icon: BookOpen },
+            { label: saved.formulasMastered, value: totalFormulas, icon: Zap },
+            { label: saved.examPyqs, value: totalPYQs, icon: Award },
+            { label: saved.timeSaved, value: `${(notes.length * 1.8).toFixed(1)} hrs`, icon: Clock }
           ].map((stat, sIdx) => {
             const Icon = stat.icon;
             return (
@@ -212,13 +214,12 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
           })}
         </div>
 
-        {/* Search Bar (Only shown if notes exist) */}
         {notes.length > 0 && (
           <div className="p-2 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:bg-white dark:focus-within:bg-[#0B0F17] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 flex items-center gap-2.5 transition-all">
             <Search className="w-4 h-4 text-slate-400 ml-2 shrink-0" />
             <input
               type="text"
-              placeholder="Search saved notes by topic, educator, or chapter..."
+              placeholder={saved.searchPlaceholder}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-transparent text-sm text-[#0F172A] dark:text-[#F8FAFC] focus:outline-none placeholder-slate-400 dark:placeholder-slate-500 font-['Inter']"
@@ -227,24 +228,22 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
         )}
       </div>
 
-      {/* Notes Grid */}
       {loading ? (
         <div className="text-center py-20 text-[#64748B] dark:text-[#94A3B8] text-xs flex items-center justify-center gap-2">
-          <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" /> Loading saved lecture library...
+          <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" /> {saved.loading}
         </div>
       ) : notes.length === 0 ? (
-        /* Empty State */
         <div className="rounded-2xl border border-dashed border-[#CBD5E1] dark:border-[#23314F] p-12 text-center bg-white/50 dark:bg-[#131B2E]/50">
           <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-4">
             <BookOpen className="w-8 h-8" />
           </div>
           <h3 className="text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC] mb-1 font-['Plus_Jakarta_Sans']">
-            No Saved Notes in Library
+            {saved.emptyTitle}
           </h3>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8] max-w-md mx-auto mb-6 leading-relaxed">
-            Your saved lecture history is empty. Process any YouTube lecture URL to generate teacher's copy notes, formulas, interactive mind map, and TOP 5 exam PYQs.
+            {saved.emptyDesc}
           </p>
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex items-center justify-center gap-3 flex-wrap">
             {onGoToGenerator && (
               <button
                 type="button"
@@ -252,7 +251,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-all shadow-sm flex items-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Generate Notes from YouTube</span>
+                <span>{saved.generateFromYt}</span>
               </button>
             )}
             <button
@@ -261,21 +260,20 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
               className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-white dark:bg-[#131B2E] hover:bg-slate-50 dark:hover:bg-[#1B2640] text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC] transition-all flex items-center gap-2"
             >
               <FileText className="w-3.5 h-3.5 text-slate-400" />
-              <span>Load Sample Notes</span>
+              <span>{saved.loadSamples}</span>
             </button>
           </div>
         </div>
       ) : filteredNotes.length === 0 ? (
-        /* Filtered Search Empty State */
         <div className="rounded-2xl border border-[#E2E8F0] dark:border-[#23314F] p-12 text-center bg-white dark:bg-[#131B2E] shadow-sm">
           <BookOpen className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-[#0F172A] dark:text-[#F8FAFC] mb-1 font-['Plus_Jakarta_Sans']">No Matching Notes Found</h3>
-          <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mb-4">No lecture matched "{searchQuery}". Try a different keyword.</p>
+          <h3 className="text-base font-bold text-[#0F172A] dark:text-[#F8FAFC] mb-1 font-['Plus_Jakarta_Sans']">{saved.noMatchTitle}</h3>
+          <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mb-4">"{searchQuery}"</p>
           <button
             onClick={() => setSearchQuery('')}
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-all cursor-pointer"
           >
-            Clear Search
+            {saved.clearSearch}
           </button>
         </div>
       ) : (
@@ -336,7 +334,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                   </span>
 
                   <span className="text-[#2563EB] dark:text-[#60A5FA] font-bold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform shrink-0">
-                    <span>Open Notes</span>
+                    <span>{saved.openNotes}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
