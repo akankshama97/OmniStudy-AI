@@ -314,8 +314,10 @@ export default function MindMapViewer({
         const link = document.createElement('a');
         link.download = `${cleanTitle.replace(/[^a-zA-Z0-9]/g, '_')}_MindMap.png`;
         link.href = png;
+        document.body.appendChild(link);
         link.click();
-        URL.revokeObjectURL(blobURL);
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobURL), 10000);
       };
       img.src = blobURL;
     } catch (e) {
@@ -329,10 +331,14 @@ export default function MindMapViewer({
     if (!el) return;
     const svgString = new XMLSerializer().serializeToString(el);
     const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.download = `${cleanTitle.replace(/[^a-zA-Z0-9]/g, '_')}_MindMap.svg`;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
   // Layout calculations for Radial/Bilateral Mind Map Canvas

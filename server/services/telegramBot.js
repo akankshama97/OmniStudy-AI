@@ -73,14 +73,14 @@ export function initTelegramBot() {
           videoTitle,
           'Hinglish',
           'Auto-detect',
-          true,
+          transcript.hasTranscript !== false,
           details
         );
 
         // Store context for subsequent doubts
         userContexts.set(ctx.chat.id, {
           title: videoTitle,
-          overview: notes.summary,
+          overview: notes.overview || notes.summary || '',
           keyConcepts: notes.keyConcepts,
           subject: notes.subject || 'General'
         });

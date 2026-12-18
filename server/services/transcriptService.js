@@ -231,8 +231,15 @@ async function fetchPlayerViaInnerTube(videoId) {
       clientName: 'WEB_EMBEDDED_PLAYER',
       clientVersion: '1.20250101.01.00',
       userAgent: DEFAULT_YT_HEADERS['User-Agent']
+    },
+    {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      clientVersion: '2.0',
+      userAgent: DEFAULT_YT_HEADERS['User-Agent']
     }
   ];
+
+  let fallbackData = null;
 
   for (const c of clients) {
     try {
@@ -259,14 +266,21 @@ async function fetchPlayerViaInnerTube(videoId) {
         }
       );
 
-      if (res.data && (res.data.videoDetails || res.data.captions || res.data.playabilityStatus)) {
-        return res.data;
+      if (res.data) {
+        const hasTracks = Array.isArray(res.data?.captions?.playerCaptionsTracklistRenderer?.captionTracks) &&
+          res.data.captions.playerCaptionsTracklistRenderer.captionTracks.length > 0;
+        if (hasTracks) {
+          return res.data;
+        }
+        if (!fallbackData && (res.data.videoDetails || res.data.playabilityStatus)) {
+          fallbackData = res.data;
+        }
       }
     } catch (err) {
       // Try next InnerTube client profile
     }
   }
-  return null;
+  return fallbackData;
 }
 
 /**
@@ -659,6 +673,14 @@ export async function getTranscript(videoId, videoDetails = {}) {
       if (Array.isArray(tracks) && tracks.length > 0) {
         const preferred = pickBestCaptionTrack(tracks);
         items = await fetchTrackItems(preferred);
+        if ((!items || items.length === 0) && tracks.length > 1) {
+          for (const alt of tracks.slice(0, 3)) {
+            if (alt.baseUrl !== preferred?.baseUrl) {
+              items = await fetchTrackItems(alt);
+              if (items && items.length > 0) break;
+            }
+          }
+        }
       }
     } catch (e) {}
   }

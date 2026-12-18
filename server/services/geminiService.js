@@ -111,12 +111,16 @@ export async function executeGeminiPrompt(prompt, imagePart = null, isJson = tru
     try {
       console.log(`[OmniStudy AI] Calling Gemini model: ${modelName}...`);
       const parts = [{ text: String(prompt) }];
-      if (imagePart && imagePart.inlineData) {
-        parts.push({ inlineData: imagePart.inlineData });
+      if (imagePart) {
+        if (imagePart.fileData) {
+          parts.push({ fileData: imagePart.fileData });
+        } else if (imagePart.inlineData) {
+          parts.push({ inlineData: imagePart.inlineData });
+        }
       }
 
-      // Gemini 2.5 models support up to 65536 output tokens; older 2.0/1.5 cap at 8192
-      const maxTokens = /2\.5|pro-latest|flash-latest/i.test(modelName)
+      // Gemini 2.5 / 3+ / -latest models support up to 65536 output tokens; older 2.0/1.5 cap at 8192
+      const maxTokens = /2\.5|3\.|pro-latest|flash-latest/i.test(modelName)
         ? Math.min(65536, requestedMaxTokens)
         : Math.min(8192, requestedMaxTokens);
 
@@ -185,7 +189,350 @@ export async function executeGeminiPrompt(prompt, imagePart = null, isJson = tru
 }
 
 /**
- * Automatically repairs truncated JSON responses (unclosed strings, objects, arrays)
+ * Uploads a large PDF/file once to the Gemini Files API so Stage 1 & all Stage 2 batches
+ * can reference fileData.fileUri without re-uploading multi-MB base64 payloads or hitting the 20MB inline limit.
+ */
+export async function prepareGeminiFilePart(base64Data, mimeType = 'application/pdf', fileName = 'document.pdf') {
+  const cleanMime = mimeType || 'application/pdf';
+  const rawBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+
+  // For small payloads (< 2 MB base64), inlineData is immediate and saves an upload round-trip
+  if (rawBase64.length < 2_000_000) {
+    return { inlineData: { data: rawBase64, mimeType: cleanMime } };
+  }
+
+  try {
+    const apiKey = getApiKey();
+    const fileBuffer = Buffer.from(rawBase64, 'base64');
+    const boundary = `----OmniStudyBoundary${Date.now().toString(16)}`;
+    const metaPart = Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify({ file: { display_name: String(fileName || 'document.pdf').slice(0, 120) } })}\r\n` +
+      `--${boundary}\r\nContent-Type: ${cleanMime}\r\n\r\n`
+    );
+    const endPart = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const multipartBody = Buffer.concat([metaPart, fileBuffer, endPart]);
+
+    const uploadRes = await axios.post(
+      `https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=multipart&key=${encodeURIComponent(apiKey)}`,
+      multipartBody,
+      {
+        httpsAgent: ipv4HttpsAgent,
+        timeout: 120000,
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity,
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+          'X-Goog-Upload-Protocol': 'multipart'
+        }
+      }
+    );
+
+    let fileObj = uploadRes.data?.file || uploadRes.data;
+    if (fileObj?.uri) {
+      // Wait briefly if Gemini is still processing the uploaded PDF
+      const startPoll = Date.now();
+      while (fileObj.state === 'PROCESSING' && (Date.now() - startPoll) < 20000) {
+        await new Promise(r => setTimeout(r, 1200));
+        const checkRes = await axios.get(
+          `https://generativelanguage.googleapis.com/v1beta/${fileObj.name}?key=${encodeURIComponent(apiKey)}`,
+          { httpsAgent: ipv4HttpsAgent, timeout: 10000 }
+        );
+        fileObj = checkRes.data || fileObj;
+      }
+
+      if (fileObj.state !== 'FAILED') {
+        console.log(`✓ [OmniStudy AI] Uploaded "${fileName}" to Gemini Files API (${Math.round(fileBuffer.length / 1024)} KB)`);
+        return { fileData: { fileUri: fileObj.uri, mimeType: cleanMime } };
+      }
+    }
+  } catch (uploadErr) {
+    console.warn(`[OmniStudy AI] Gemini Files API upload skipped, falling back to inlineData (${uploadErr.message})`);
+  }
+
+  return { inlineData: { data: rawBase64, mimeType: cleanMime } };
+}
+
+/**
+ * Finds the top-level JSON object boundaries without cutting off truncated JSON at an inner '}'.
+ */
+function sliceTopLevelJsonObject(text) {
+  const firstBrace = text.indexOf('{');
+  if (firstBrace === -1) return text;
+
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+
+  for (let i = firstBrace; i < text.length; i++) {
+    const c = text[i];
+    if (esc) {
+      esc = false;
+      continue;
+    }
+    if (c === '\\' && inStr) {
+      esc = true;
+      continue;
+    }
+    if (c === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (!inStr) {
+      if (c === '{') depth++;
+      else if (c === '}') {
+        depth--;
+        if (depth === 0) {
+          return text.slice(firstBrace, i + 1);
+        }
+      }
+    }
+  }
+
+  // Truncated before root '}' closed: return from firstBrace to end so repairTruncatedJSON can close it
+  return text.slice(firstBrace);
+}
+
+/**
+ * State-machine JSON sanitizer that fixes common LLM JSON glitches:
+ * - Unquoted property names (heading: "...") or single-quoted keys/strings
+ * - Unescaped internal double quotes inside strings (e.g. SVG attributes or SQL queries)
+ * - Literal newlines/tabs/control chars inside strings
+ * - Invalid backslash escapes (e.g. LaTeX \alpha, \underline, \vec)
+ * - JS comments (// and /* *\/) and trailing/missing commas
+ */
+export function sanitizeMalformedJson(input) {
+  if (!input || typeof input !== 'string') return '{}';
+  let out = '';
+  let i = 0;
+  const n = input.length;
+  const stack = []; // tracks '{' or '['
+  let inStr = false;
+  let quoteChar = '"';
+  let esc = false;
+  let expectingKey = false; // true after '{' or ',' inside an object
+  let lastTokenType = 'punct'; // 'punct' | 'key' | 'value'
+
+  const skipWsAndComments = (pos) => {
+    let p = pos;
+    while (p < n) {
+      const ch = input[p];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+        p++;
+      } else if (ch === '/' && input[p + 1] === '/') {
+        p += 2;
+        while (p < n && input[p] !== '\n') p++;
+      } else if (ch === '/' && input[p + 1] === '*') {
+        p += 2;
+        while (p < n && !(input[p] === '*' && input[p + 1] === '/')) p++;
+        p += 2;
+      } else {
+        break;
+      }
+    }
+    return p;
+  };
+
+  while (i < n) {
+    const c = input[i];
+
+    if (inStr) {
+      if (esc) {
+        esc = false;
+        if (c === 'u') {
+          const hex = input.slice(i + 1, i + 5);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+            out += '\\u' + hex;
+            i += 5;
+          } else {
+            out += '\\\\u';
+            i++;
+          }
+        } else if ('"\\/bfnrt'.includes(c)) {
+          out += '\\' + c;
+          i++;
+        } else if (quoteChar === "'" && c === "'") {
+          out += "'";
+          i++;
+        } else {
+          out += '\\\\' + c;
+          i++;
+        }
+        continue;
+      }
+
+      if (c === '\\') {
+        esc = true;
+        i++;
+        continue;
+      }
+
+      if (c === '\n') {
+        out += '\\n';
+        i++;
+        continue;
+      }
+      if (c === '\r') {
+        if (input[i + 1] !== '\n') out += '\\r';
+        i++;
+        continue;
+      }
+      if (c === '\t') {
+        out += '\\t';
+        i++;
+        continue;
+      }
+      if (c.charCodeAt(0) < 0x20) {
+        i++;
+        continue;
+      }
+
+      if (quoteChar === "'" && c === '"') {
+        out += '\\"';
+        i++;
+        continue;
+      }
+
+      if (c === quoteChar) {
+        if (quoteChar === '"') {
+          const nextIdx = skipWsAndComments(i + 1);
+          const nextChar = nextIdx < n ? input[nextIdx] : '';
+          const validFollower =
+            nextChar === '' ||
+            nextChar === ',' ||
+            nextChar === '}' ||
+            nextChar === ']' ||
+            (nextChar === ':' && expectingKey);
+
+          if (!validFollower) {
+            // Unescaped internal double quote (e.g. inside SVG or SQL string)
+            out += '\\"';
+            i++;
+            continue;
+          }
+        }
+        out += '"';
+        inStr = false;
+        lastTokenType = expectingKey ? 'key' : 'value';
+        if (expectingKey) expectingKey = false;
+        i++;
+        continue;
+      }
+
+      out += c;
+      i++;
+      continue;
+    }
+
+    // Outside string: skip whitespace
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      out += c;
+      i++;
+      continue;
+    }
+
+    // Skip comments
+    if (c === '/' && (input[i + 1] === '/' || input[i + 1] === '*')) {
+      i = skipWsAndComments(i);
+      continue;
+    }
+
+    // Remove trailing comma before '}' or ']'
+    if (c === ',') {
+      const nextIdx = skipWsAndComments(i + 1);
+      if (nextIdx < n && (input[nextIdx] === '}' || input[nextIdx] === ']')) {
+        i++;
+        continue;
+      }
+      out += ',';
+      expectingKey = stack[stack.length - 1] === '{';
+      lastTokenType = 'punct';
+      i++;
+      continue;
+    }
+
+    if (c === '{') {
+      if (lastTokenType === 'value') out += ',';
+      stack.push('{');
+      out += '{';
+      expectingKey = true;
+      lastTokenType = 'punct';
+      i++;
+      continue;
+    }
+
+    if (c === '[') {
+      if (lastTokenType === 'value') out += ',';
+      stack.push('[');
+      out += '[';
+      expectingKey = false;
+      lastTokenType = 'punct';
+      i++;
+      continue;
+    }
+
+    if (c === '}' || c === ']') {
+      if (stack.length > 0) stack.pop();
+      out += c;
+      expectingKey = false;
+      lastTokenType = 'value';
+      i++;
+      continue;
+    }
+
+    if (c === ':') {
+      out += ':';
+      expectingKey = false;
+      lastTokenType = 'punct';
+      i++;
+      continue;
+    }
+
+    if (c === '"' || c === "'") {
+      if (lastTokenType === 'value') out += ',';
+      inStr = true;
+      quoteChar = c;
+      out += '"';
+      i++;
+      continue;
+    }
+
+    // Unquoted object key (e.g. heading: "...")
+    if (expectingKey && /[a-zA-Z_$]/.test(c)) {
+      let end = i + 1;
+      while (end < n && /[a-zA-Z0-9_$-]/.test(input[end])) end++;
+      const afterIdent = skipWsAndComments(end);
+      if (afterIdent < n && input[afterIdent] === ':') {
+        if (lastTokenType === 'value') out += ',';
+        out += `"${input.slice(i, end)}"`;
+        expectingKey = false;
+        lastTokenType = 'key';
+        i = end;
+        continue;
+      }
+    }
+
+    // Numbers, booleans, null
+    if (lastTokenType === 'value' && /[0-9tfn\-]/.test(c)) {
+      out += ',';
+    }
+    const litMatch = input.slice(i).match(/^(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/);
+    if (litMatch) {
+      out += litMatch[0];
+      lastTokenType = 'value';
+      i += litMatch[0].length;
+      continue;
+    }
+
+    out += c;
+    i++;
+  }
+
+  return out;
+}
+
+/**
+ * Automatically repairs truncated JSON responses (unclosed strings, dangling keys/colons, objects, arrays)
  */
 export function repairTruncatedJSON(str) {
   if (!str) return '{}';
@@ -199,7 +546,7 @@ export function repairTruncatedJSON(str) {
       esc = false;
       continue;
     }
-    if (c === '\\') {
+    if (c === '\\' && inStr) {
       esc = true;
       continue;
     }
@@ -218,9 +565,29 @@ export function repairTruncatedJSON(str) {
     }
   }
 
-  let repaired = str.trim();
-  if (inStr) repaired += '"';
-  repaired = repaired.replace(/,\s*$/, '');
+  let repaired = str.trimEnd();
+  if (inStr) {
+    // Avoid ending with a dangling backslash before closing quote
+    if (repaired.endsWith('\\')) repaired = repaired.slice(0, -1);
+    repaired += '"';
+  }
+
+  // Iteratively strip trailing incomplete fragments (trailing comma, "key":, or lone "key" inside an object)
+  for (let pass = 0; pass < 5; pass++) {
+    const prev = repaired;
+    repaired = repaired.replace(/,\s*$/, '');
+    // Dangling "key": with no value
+    repaired = repaired.replace(/(?:,\s*)?"(?:\\.|[^"\\])*"\s*:\s*$/, '');
+    // Dangling partial literal after ':' (e.g. "key": tru or "key": -)
+    repaired = repaired.replace(/(?:,\s*)?"(?:\\.|[^"\\])*"\s*:\s*(?:[tfn][a-z]*|-)\s*$/i, '');
+    // Lone "key" at end of an object (preceded by '{' or ',') with no ':'
+    if (stack.length > 0 && stack[stack.length - 1] === '}') {
+      repaired = repaired.replace(/([,{]\s*)"(?:\\.|[^"\\])*"\s*$/, '$1');
+    }
+    repaired = repaired.replace(/,\s*$/, '');
+    if (repaired === prev) break;
+  }
+
   while (stack.length > 0) {
     repaired += stack.pop();
   }
@@ -228,51 +595,57 @@ export function repairTruncatedJSON(str) {
 }
 
 /**
- * Robust JSON Parser with Markdown stripping, bracket slicing & auto-repair
+ * Robust JSON Parser with Markdown stripping, balanced slicing, state-machine sanitization & auto-repair
  */
 export function cleanAndParseJSON(rawText) {
   if (!rawText) throw new Error('Empty response received from AI model.');
-  let text = rawText.trim();
+  let text = String(rawText).trim();
 
   if (text.startsWith('```')) {
     text = text.replace(/^```(?:json)?\s*/i, '');
     text = text.replace(/\s*```$/, '');
   }
 
-  const firstBrace = text.indexOf('{');
-  const lastBrace = text.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    text = text.substring(firstBrace, lastBrace + 1);
-  } else if (firstBrace !== -1) {
-    text = text.substring(firstBrace);
-  }
-
-  text = text.replace(/,\s*([}\]])/g, '$1');
+  text = sliceTopLevelJsonObject(text);
+  const trailingFixed = text.replace(/,\s*([}\]])/g, '$1');
 
   try {
-    return JSON.parse(text);
+    return JSON.parse(trailingFixed);
   } catch (err) {
-    try {
-      const fixedBackslashes = text.replace(/\\([^"\\/bfnrtu])/g, '\\\\$1');
-      return JSON.parse(fixedBackslashes);
-    } catch (e1) {}
+    const candidates = [];
 
     try {
-      const repaired = repairTruncatedJSON(text);
-      return JSON.parse(repaired);
-    } catch (e2) {}
+      candidates.push(trailingFixed.replace(/\\([^"\\/bfnrtu])/g, '\\\\$1'));
+    } catch (_) {}
 
-    try {
-      const fixedAndRepaired = repairTruncatedJSON(text.replace(/\\([^"\\/bfnrtu])/g, '\\\\$1'));
-      return JSON.parse(fixedAndRepaired);
-    } catch (e3) {}
+    const sanitized = sanitizeMalformedJson(text);
+    candidates.push(sanitized);
+    candidates.push(repairTruncatedJSON(trailingFixed));
+    candidates.push(repairTruncatedJSON(sanitized));
 
-    try {
-      const sanitized = text.replace(/\r\n/g, '\n').replace(/\n/g, '\\n');
-      return JSON.parse(sanitized);
-    } catch (e4) {}
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        return JSON.parse(candidate);
+      } catch (_) {}
+    }
 
     throw new Error(`JSON parsing failed: ${err.message}. Response snippet: ${text.slice(0, 150)}...`);
+  }
+}
+
+/**
+ * Parses AI JSON output and automatically executes a fast Gemini JSON-repair pass if local parsing fails.
+ */
+async function parseJSONWithRepairRetry(rawText, schemaLabel = 'JSON object', expectedShapeHint = '') {
+  try {
+    return cleanAndParseJSON(rawText);
+  } catch (firstErr) {
+    console.warn(`[OmniStudy AI] ${schemaLabel} JSON parse warning (${firstErr.message.slice(0, 120)}). Running fast JSON repair...`);
+    const snippet = String(rawText || '').slice(0, 28000);
+    const repairPrompt = `Fix all JSON syntax errors (unescaped quotes, missing/extra commas, unquoted keys, or truncation) in the text below and return STRICT, VALID JSON ONLY${expectedShapeHint ? ` matching ${expectedShapeHint}` : ''}. Do NOT omit valid sections.\n\nBroken JSON:\n${snippet}`;
+    const repairedRaw = await executeGeminiPrompt(repairPrompt, null, true, { temperature: 0.1, maxOutputTokens: 32768 });
+    return cleanAndParseJSON(repairedRaw);
   }
 }
 
@@ -1176,7 +1549,7 @@ Return STRICT JSON ONLY:
 }`;
 
   const raw = await executeGeminiPrompt(prompt, null, true, { temperature: 0.25, maxOutputTokens: 16384 });
-  const parsed = cleanAndParseJSON(raw);
+  const parsed = await parseJSONWithRepairRetry(raw, 'Lecture Blueprint', '{ "chapter": "...", "subject": "...", "topics": [...] }');
   if (!parsed || !Array.isArray(parsed.topics) || parsed.topics.length === 0) {
     throw new Error('Blueprint pass returned empty topics.');
   }
@@ -1288,7 +1661,7 @@ Return STRICT JSON ONLY:
 }`;
 
   const raw = await executeGeminiPrompt(prompt, null, true, { temperature: 0.3, maxOutputTokens: 24576 });
-  const parsed = cleanAndParseJSON(raw);
+  const parsed = await parseJSONWithRepairRetry(raw, 'Topic Group Synthesis', '{ "concepts": [...] }');
   if (parsed && Array.isArray(parsed.concepts) && parsed.concepts.length > 0) {
     return parsed.concepts;
   }
@@ -1548,77 +1921,161 @@ export const generateNotesFromTranscript = async (
     return verifyNotesGroundedness(healed, upgradedConcepts, fullText);
   }
 
-  // ── PATH B: No Subtitles Available (Fallback using Chapters + Metadata without repetition) ──
-  console.log(`[OmniStudy AI] ⚠️ No captions found for "${videoTitle}". Generating structured notes from video chapters & description...`);
+  // ── PATH B: No Subtitles Available -> 2-Stage Blueprint + Batched Synthesis (never single giant JSON!) ──
+  console.log(`[OmniStudy AI] ⚠️ No captions found for "${videoTitle}". Running 2-stage structured synthesis from video chapters & description...`);
   const langInstruction = getLanguageInstruction(language);
+  const durationMin = Math.max(1, Math.round(totalDurationSec / 60));
+  const endTimeStr = formatTime(totalDurationSec);
   const chapterListText = Array.isArray(videoDetails.chapterTimestamps) && videoDetails.chapterTimestamps.length >= 2
     ? `TEACHER CHAPTERS FROM VIDEO:\n${videoDetails.chapterTimestamps.map(c => `- [${c.time}] ${c.title}`).join('\n')}`
     : '';
+  const cleanDescription = (videoDetails.description || '').slice(0, 8000);
 
-  const noCaptionPrompt = `You are an expert academic professor. YouTube captions were unavailable for this video, so create comprehensive, textbook-grade classroom study notes covering EVERY topic and subtopic implied by the lecture's title, educator chapters, and description.
+  const noCapBlueprintPrompt = `You are an expert academic note-architect. YouTube captions were unavailable for this video, so design a structured, non-overlapping syllabus outline covering EVERY topic implied by the lecture title, educator chapters, and description.
 
 Lecture Title: "${videoTitle}"
 Educator: "${videoDetails.author || 'Educator'}"
 Target Exam: ${selectedExam}
-Duration: ${Math.round(totalDurationSec / 60)} minutes
+Duration: ${durationMin} minutes (00:00 to ${endTimeStr})
 Language: ${langInstruction}
 ${chapterListText}
 Description:
-"${(videoDetails.description || '').slice(0, 8000)}"
+"${cleanDescription}"
 
-STRICT QUALITY & ANTI-REPETITION RULES:
-1. Cover 6 to 9 distinct, logically sequenced concepts covering the full syllabus of this lecture (especially every chapter timestamp listed above).
-2. NEVER write short heading-only bullets or repeat the topic heading inside points. Every bullet inside "points" MUST be a complete, clear teaching explanation (20–45 words) with concrete examples, working steps, and intuition ("WHY" and "HOW").
-3. Include 1–2 formal definitions, 6–9 rich explanation points, relevant mathematical formulas, a solved example with step-by-step calculation when numerical/algorithmic, comparison table where applicable, and a labeled SVG diagram (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg> with >= 5 shapes and >= 3 labels).
-4. Include a clear 3-paragraph overview, 5–6 distinct quickSummary takeaways, formulas sheet, 5 exam PYQs, and mindMapNodes.
+RULES:
+1. Divide the lecture into 6 to 10 distinct, logically sequenced topics (covering every chapter timestamp above if provided).
+2. Keep each topic specific and non-overlapping.
+3. Also provide a 3-paragraph "overview", 5-6 "quickSummary" takeaways, 4 "cueColumn" questions, and 12-20 "mindMapNodes" ("Parent -> Child").
 
-Return STRICT JSON ONLY matching the note schema:
+Return STRICT JSON ONLY:
 {
   "chapter": "Exact Chapter / Lecture Topic Name",
   "subject": "Academic Subject",
-  "targetExam": "${selectedExam}",
+  "targetExam": "${selectedExam === 'Auto-detect' ? 'Detected Target Exam' : selectedExam}",
   "teachingStyle": "Classroom Lecture & Exam Derivations",
   "overview": "Detailed 3-paragraph lecture overview...",
   "quickSummary": ["Takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4", "Takeaway 5"],
-  "cueColumn": ["Revision Question 1?", "Revision Question 2?"],
-  "keyConcepts": [
-    {
-      "heading": "1. Specific Topic Name",
-      "subheading": "Specific core mechanism or scope",
-      "timestamp_start": "00:00",
-      "timestamp_end": "08:00",
-      "definitions": ["Formal definition / theorem..."],
-      "points": ["Detailed teaching point 1...", "Detailed teaching point 2...", "Detailed teaching point 3...", "Detailed teaching point 4...", "Detailed teaching point 5...", "Detailed teaching point 6..."],
-      "formulas": [],
-      "solved_example": null,
-      "table": null,
-      "diagram": {
-        "heading": "Diagram Title",
-        "description": "What this diagram illustrates",
-        "type": "svg",
-        "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>"
-      },
-      "teacher_tips": ["Exam scoring tip..."],
-      "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }
-    }
-  ],
-  "formulas": [],
-  "importantPYQs": [],
+  "cueColumn": ["Revision Question 1?", "Revision Question 2?", "Revision Question 3?"],
   "mindMapNodes": ["Chapter -> Topic 1", "Chapter -> Topic 2"],
-  "shortcutsAndTricks": [],
-  "commonMistakes": []
+  "topics": [
+    {
+      "heading": "Specific Topic Name",
+      "subheading": "Key mechanisms, theorems, or examples covered",
+      "startTime": "00:00",
+      "endTime": "08:00",
+      "diagramType": "flowchart / block diagram / tree / architecture / table-visual",
+      "diagramPlan": "Exact components and labels to illustrate"
+    }
+  ]
 }`;
 
-  const rawNoCap = await executeGeminiPrompt(noCaptionPrompt, null, true, { temperature: 0.3, maxOutputTokens: 32768 });
-  const parsedNoCap = cleanAndParseJSON(rawNoCap);
-  parsedNoCap.transcriptAvailable = false;
-  if (parsedNoCap.overview && !parsedNoCap.overview.includes('captions')) {
-    parsedNoCap.overview = `[Note: YouTube captions/subtitles were unavailable for this video, so these notes were structured from the lecture title, chapters, and description.]\n\n${parsedNoCap.overview}`;
+  const rawNoCapBp = await executeGeminiPrompt(noCapBlueprintPrompt, null, true, { temperature: 0.25, maxOutputTokens: 12288 });
+  const noCapBlueprint = await parseJSONWithRepairRetry(rawNoCapBp, 'No-Caption Blueprint', '{ "chapter": "...", "subject": "...", "topics": [...] }');
+
+  const noCapTopics = Array.isArray(noCapBlueprint?.topics) && noCapBlueprint.topics.length > 0
+    ? noCapBlueprint.topics
+    : [{ heading: videoTitle, subheading: 'Core Concepts & Exam Derivations', startTime: '00:00', endTime: endTimeStr }];
+
+  const allNoCapHeadings = noCapTopics.map(t => `${t.heading} [${t.startTime || '00:00'}-${t.endTime || endTimeStr}]`);
+  const metadataContext = `NO YOUTUBE CAPTIONS AVAILABLE — Synthesize comprehensive, textbook-accurate classroom notes strictly grounded in the lecture syllabus below:\nLecture Title: "${videoTitle}"\nEducator: ${videoDetails.author || 'Educator'}\n${chapterListText}\nDescription:\n${cleanDescription}`;
+
+  const noCapGroups = [];
+  for (let i = 0; i < noCapTopics.length; i += 3) {
+    noCapGroups.push(noCapTopics.slice(i, i + 3));
   }
-  if (Array.isArray(parsedNoCap.keyConcepts)) {
-    parsedNoCap.keyConcepts = await upgradeTrivialDiagrams(parsedNoCap.keyConcepts, parsedNoCap.subject || selectedExam);
+
+  const noCapConcepts = [];
+  for (let g = 0; g < noCapGroups.length; g += 2) {
+    const batch = noCapGroups.slice(g, g + 2);
+    const batchRes = await Promise.all(batch.map(async (groupTopics) => {
+      try {
+        return await synthesizeTopicGroup({
+          groupTopics,
+          allTopicHeadings: allNoCapHeadings,
+          transcriptSlice: metadataContext,
+          videoTitle,
+          language,
+          selectedExam,
+          videoDetails
+        });
+      } catch (grpErr) {
+        console.warn(`[OmniStudy AI] No-caption group retry individually (${grpErr.message})`);
+        const out = [];
+        for (const singleTopic of groupTopics) {
+          try {
+            const res = await synthesizeTopicGroup({
+              groupTopics: [singleTopic],
+              allTopicHeadings: allNoCapHeadings,
+              transcriptSlice: metadataContext,
+              videoTitle,
+              language,
+              selectedExam,
+              videoDetails
+            });
+            out.push(...res);
+          } catch (singleErr) {
+            console.warn(`[OmniStudy AI] Single topic synthesis failed for "${singleTopic.heading}": ${singleErr.message}`);
+          }
+        }
+        return out;
+      }
+    }));
+
+    for (const r of batchRes) {
+      if (Array.isArray(r)) noCapConcepts.push(...r);
+    }
+    if (g + 2 < noCapGroups.length) {
+      await new Promise(r => setTimeout(r, 400));
+    }
   }
-  const healedNoCap = validateAndHealNoteSchema(parsedNoCap, videoTitle, language, selectedExam);
+
+  if (noCapConcepts.length === 0) {
+    throw new Error('Could not synthesize notes from this video metadata. Please try again.');
+  }
+
+  const upgradedNoCapConcepts = await upgradeTrivialDiagrams(noCapConcepts, noCapBlueprint.subject || selectedExam);
+  const noCapChapter = noCapBlueprint.chapter || videoTitle.replace(/[-–|:].*$/, '').trim();
+  const noCapExam = noCapBlueprint.targetExam || selectedExam;
+
+  const [noCapPyqRes, noCapMcqRes] = await Promise.allSettled([
+    searchExamPYQs(noCapChapter, noCapExam, language),
+    generateTop20MCQs(noCapChapter, noCapBlueprint.subject, noCapExam, upgradedNoCapConcepts, language)
+  ]);
+
+  const noCapPYQs = noCapPyqRes.status === 'fulfilled' && Array.isArray(noCapPyqRes.value?.pyqs)
+    ? noCapPyqRes.value.pyqs.slice(0, 8)
+    : [];
+  const noCapMCQs = noCapMcqRes.status === 'fulfilled' && Array.isArray(noCapMcqRes.value)
+    ? noCapMcqRes.value
+    : createFallbackTop20MCQs(noCapChapter, noCapBlueprint.subject, noCapExam, upgradedNoCapConcepts, language);
+
+  let noCapOverview = noCapBlueprint.overview || `Structured classroom study notes for ${videoTitle}.`;
+  if (!noCapOverview.includes('captions')) {
+    noCapOverview = `[Note: YouTube captions/subtitles were unavailable for this video, so these notes were structured from the lecture title, chapters, and description.]\n\n${noCapOverview}`;
+  }
+
+  const assembledNoCap = {
+    title: videoTitle,
+    chapter: noCapChapter,
+    subject: noCapBlueprint.subject || 'Academic Subject',
+    targetExam: noCapExam,
+    teachingStyle: noCapBlueprint.teachingStyle || 'Classroom Lecture & Exam Derivations',
+    detectedLanguage: language,
+    estReadTime: `${Math.max(10, upgradedNoCapConcepts.length * 3)} mins read`,
+    overview: noCapOverview,
+    cueColumn: noCapBlueprint.cueColumn || [],
+    quickSummary: noCapBlueprint.quickSummary || [],
+    keyConcepts: upgradedNoCapConcepts,
+    formulas: upgradedNoCapConcepts.flatMap(c => c.formulas || []),
+    importantPYQs: noCapPYQs,
+    practiceMCQs: noCapMCQs,
+    mindMapNodes: noCapBlueprint.mindMapNodes || [],
+    shortcutsAndTricks: upgradedNoCapConcepts.flatMap(c => c.teacher_tips || []).slice(0, 8),
+    commonMistakes: upgradedNoCapConcepts.map(c => c.common_mistake).filter(Boolean).slice(0, 6),
+    transcriptAvailable: false
+  };
+
+  const healedNoCap = validateAndHealNoteSchema(assembledNoCap, videoTitle, language, selectedExam);
   return verifyNotesGroundedness(healedNoCap, healedNoCap.keyConcepts, fullText);
 };
 
@@ -1644,7 +2101,7 @@ RULES:
 Return STRICT JSON ONLY matching the note schema (title, chapter, subject, targetExam, overview, quickSummary, keyConcepts, formulas, importantPYQs, mindMapNodes, shortcutsAndTricks).`;
 
   const raw = await executeGeminiPrompt(prompt, null, true, { temperature: 0.3, maxOutputTokens: 32768 });
-  const parsed = cleanAndParseJSON(raw);
+  const parsed = await parseJSONWithRepairRetry(raw, 'Playlist E-Book', '{ "chapter": "...", "subject": "...", "keyConcepts": [...] }');
   if (Array.isArray(parsed.keyConcepts)) {
     parsed.keyConcepts = await upgradeTrivialDiagrams(parsed.keyConcepts, parsed.subject || selectedExam);
   }
@@ -2023,14 +2480,14 @@ Rules: Natural Hinglish me reply do. Har step ka WHY samjhao, formulas clean rea
 };
 
 /**
- * 2-Stage PDF/Image Question Paper Solver:
- * Stage 1 scans EVERY page to extract 100% of questions verbatim.
- * Stage 2 solves questions in parallel batches of 3 with full step-by-step derivations, tables & SVG diagrams.
+ * 2-Stage Universal PDF/Image Notes & Question Paper Solver:
+ * Stage 1 scans EVERY page and detects whether the file is a Question Paper OR Study Notes/Textbook/Slides.
+ * Stage 2 solves EVERY question OR synthesizes complete topper handwritten notes for EVERY topic in parallel batches.
  */
 export const solvePYQPaperFromFile = async ({
   fileBase64,
   fileMimeType = 'application/pdf',
-  fileName = 'Question_Paper.pdf',
+  fileName = 'Document.pdf',
   examOrUniversity = '',
   language = 'auto'
 }) => {
@@ -2040,37 +2497,38 @@ export const solvePYQPaperFromFile = async ({
 
   const base64Data = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
   const cleanMime = fileMimeType || 'application/pdf';
-  const targetExam = examOrUniversity?.trim() || 'Auto-detect from paper header';
+  const targetExam = examOrUniversity?.trim() || 'Auto-detect from document';
   const isAutoLang = !language || /^(auto|same)/i.test(language.trim());
 
-  const filePart = {
-    inlineData: {
-      data: base64Data,
-      mimeType: cleanMime
-    }
-  };
+  const filePart = await prepareGeminiFilePart(base64Data, cleanMime, fileName);
 
-  // Stage 1: Scan EVERY page of the PDF and list EVERY question without skipping any section/sub-part
-  const scanPrompt = `You are a meticulous exam paper scanner. Read EVERY SINGLE PAGE (Page 1 through the last page) of the attached PDF/image (${fileName}).
+  // Stage 1: Scan EVERY page of the PDF/image and extract either questions OR study topics
+  const scanPrompt = `You are a meticulous academic document scanner. Read EVERY SINGLE PAGE (Page 1 through the last page) of the attached PDF/image (${fileName}).
 Target Exam / University hint: ${targetExam}
 
-Your ONLY job in this step is to extract EVERY distinct question present in the paper accurately and in order — do NOT skip sub-parts like (a), (b), (c), OR questions, numericals, or MCQs.
+Determine whether this document is:
+- "question_paper": an exam paper / assignment / worksheet / quiz containing questions to solve.
+- "study_notes": lecture notes, textbook chapter, slides, handbook, or syllabus explaining concepts/topics.
+
+If it is a "question_paper", extract EVERY distinct question in order into "questions" (do NOT skip sub-parts like (a), (b), (c), OR questions, numericals, or MCQs).
+If it is "study_notes" (no exam questions to solve), extract 5 to 12 logical, non-overlapping study topics covering the entire PDF from Page 1 to the last page into "topics" (and leave "questions": []).
 
 Return STRICT JSON ONLY:
 {
-  "detectedLanguage": "English or Hindi or Hinglish (the exact language in which questions are written)",
-  "paperTitle": "Exact Paper Title / Subject Name",
+  "documentType": "question_paper or study_notes",
+  "detectedLanguage": "English or Hindi or Hinglish (the exact primary language of the document)",
+  "paperTitle": "Exact Document / Chapter / Paper Title",
   "subject": "Subject Name",
   "targetExam": "Exam / University & Year detected from header",
-  "overview": "Crisp 2-paragraph summary of the paper sections, marks distribution, and core syllabus covered.",
+  "overview": "Crisp 2-paragraph summary of the document contents, syllabus, or marks distribution.",
   "quickSummary": [
-    "Key topic/pattern insight 1",
-    "Key topic/pattern insight 2",
-    "Key topic/pattern insight 3"
+    "Key takeaway or pattern insight 1",
+    "Key takeaway or pattern insight 2",
+    "Key takeaway or pattern insight 3"
   ],
   "shortcutsAndTricks": [
-    "Exam answering tip 1 specific to this paper",
-    "Exam answering tip 2"
+    "High-yield exam tip 1 specific to this document",
+    "High-yield exam tip 2"
   ],
   "questions": [
     {
@@ -2082,26 +2540,189 @@ Return STRICT JSON ONLY:
       "needsDiagram": true,
       "needsTable": false
     }
+  ],
+  "topics": [
+    {
+      "topicNumber": "Topic 1",
+      "pageRange": "Pages 1-3",
+      "heading": "Specific Topic Name",
+      "subheading": "Core mechanisms, definitions, derivations, or examples on these pages",
+      "needsDiagram": true,
+      "needsTable": false
+    }
   ]
 }`;
 
-  console.log(`[OmniStudy AI] 📄 Stage 1: Scanning all pages & extracting questions from "${fileName}" (${cleanMime})...`);
-  const scanRaw = await executeGeminiPrompt(scanPrompt, filePart, true, { temperature: 0.15, maxOutputTokens: 16384, timeout: 180000 });
-  const scanData = cleanAndParseJSON(scanRaw);
+  console.log(`[OmniStudy AI] 📄 Stage 1: Scanning all pages of "${fileName}" (${cleanMime})...`);
+  const scanRaw = await executeGeminiPrompt(scanPrompt, filePart, true, { temperature: 0.15, maxOutputTokens: 20480, timeout: 180000 });
+  const scanData = await parseJSONWithRepairRetry(
+    scanRaw,
+    'PDF Page Scanner',
+    '{ "documentType": "...", "detectedLanguage": "...", "paperTitle": "...", "questions": [...], "topics": [...] }'
+  );
 
   const questionsList = Array.isArray(scanData?.questions) ? scanData.questions.filter(q => q && (q.questionText || q.topic)) : [];
-  if (questionsList.length === 0) {
-    throw new Error('Could not extract readable questions from this PDF/image. Please upload a clearer PDF or image.');
+  const topicsList = Array.isArray(scanData?.topics) ? scanData.topics.filter(t => t && (t.heading || t.subheading)) : [];
+
+  if (questionsList.length === 0 && topicsList.length === 0) {
+    throw new Error('Could not extract readable questions or study topics from this PDF/image. Please upload a clearer PDF or image.');
   }
 
   const detectedPaperLang = scanData.detectedLanguage || 'English';
   const resolvedLang = isAutoLang ? detectedPaperLang : language;
 
   const langInstruction = isAutoLang
-    ? `CRITICAL LANGUAGE RULE: The uploaded question paper is in ${detectedPaperLang}. Write 100% of EVERY solution (headings, definitions, explanation steps, formulas, tables, diagram labels, tips) in pure ${detectedPaperLang}. Do NOT mix in Hindi/Hinglish if the paper is English!`
-    : `${getLanguageInstruction(resolvedLang)} Write ALL solutions strictly in ${resolvedLang}.`;
+    ? `CRITICAL LANGUAGE RULE: The uploaded document is in ${detectedPaperLang}. Write 100% of EVERY note/solution (headings, definitions, explanation steps, formulas, tables, diagram labels, tips) in pure ${detectedPaperLang}. Do NOT mix in Hindi/Hinglish if the document is English!`
+    : `${getLanguageInstruction(resolvedLang)} Write ALL notes and solutions strictly in ${resolvedLang}.`;
 
-  // Stage 2: Solve all questions in batches of 3 (with automatic per-question retry if any returns empty points)
+  // ── BRANCH A: Study Notes / Lecture Slides / Book PDF -> Comprehensive Handwritten Notes ──
+  if (questionsList.length === 0 && topicsList.length > 0) {
+    console.log(`[OmniStudy AI] 📚 Detected Study Notes PDF (${topicsList.length} topics). Synthesizing complete handwritten notes (${resolvedLang})...`);
+
+    const synthesizePdfTopicBatch = async (tBatch) => {
+      const tSpec = tBatch.map((t, idx) => `
+Topic #${idx + 1}:
+- topicNumber: "${t.topicNumber || `Topic ${idx + 1}`}"
+- pageRange: "${t.pageRange || 'Document'}"
+- heading: "${t.heading}"
+- subheading: "${t.subheading || ''}"
+- visualHint: needsDiagram=${Boolean(t.needsDiagram)}, needsTable=${Boolean(t.needsTable)}`).join('\n');
+
+      const notesPrompt = `You are a gold-medalist professor writing COMPLETE, EXAM-READY HANDWRITTEN STUDENT COPY NOTES from the attached PDF/image (${fileName}) for ONLY the assigned topics below.
+Target Exam: ${scanData.targetExam || targetExam}
+Subject: ${scanData.subject || 'Academic Subject'}
+${langInstruction}
+
+ASSIGNED TOPICS TO SYNTHESIZE FROM THE ATTACHED DOCUMENT (RETURN EXACTLY ${tBatch.length} CONCEPT OBJECTS):
+${tSpec}
+
+CRITICAL RULES:
+1. 100% GROUNDED IN THE ATTACHED PDF: Extract all definitions, theorems, derivations, worked examples, numericals, tables, and diagrams actually taught in this PDF for these topics.
+2. DEEP EXPLANATIONS:
+   - "definitions": 1-2 formal definitions/theorems/laws from the PDF.
+   - "points": 6-9 rich, self-contained teaching bullets (20-45 words each) explaining HOW and WHY with concrete details and **bolded** key terms.
+   - "formulas": Exact equations from the PDF ([{ "name": "...", "formula": "...", "variables": "...", "units": "...", "conditions": "..." }]).
+   - "solved_example": Include whenever the PDF contains a worked example, numerical, code trace, or derivation for this topic; otherwise null.
+   - "table": Include comparison/summary table { "title": "...", "headers": [...], "rows": [[...]] } when applicable; otherwise null.
+   - "diagram": Draw a clean labeled SVG (<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>) with >= 5 shapes and clear labels.
+   - "teacher_tips": 1-2 exam memory/scoring tips.
+   - "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }.
+
+Return STRICT JSON ONLY:
+{
+  "concepts": [
+    {
+      "timestamp_start": "Page 1-2",
+      "timestamp_end": "PDF Notes",
+      "heading": "Specific Topic Name",
+      "subheading": "Sub-topics covered",
+      "definitions": ["Formal definition..."],
+      "points": ["Point 1...", "Point 2...", "Point 3...", "Point 4...", "Point 5...", "Point 6..."],
+      "formulas": [],
+      "solved_example": null,
+      "table": null,
+      "diagram": {
+        "heading": "Diagram Title",
+        "description": "What this diagram illustrates",
+        "type": "svg",
+        "svg_or_mermaid": "<svg viewBox=\\"0 0 600 260\\" xmlns=\\"http://www.w3.org/2000/svg\\">...</svg>"
+      },
+      "teacher_tips": ["Exam tip..."],
+      "common_mistake": { "mistake": "...", "whyWrong": "...", "correction": "..." }
+    }
+  ]
+}`;
+
+      const rawBatch = await executeGeminiPrompt(notesPrompt, filePart, true, { temperature: 0.25, maxOutputTokens: 28672, timeout: 180000 });
+      const parsedBatch = await parseJSONWithRepairRetry(rawBatch, 'PDF Notes Batch', '{ "concepts": [...] }');
+      if (Array.isArray(parsedBatch?.concepts) && parsedBatch.concepts.length > 0) {
+        return parsedBatch.concepts;
+      }
+      if (Array.isArray(parsedBatch?.solutions) && parsedBatch.solutions.length > 0) {
+        return parsedBatch.solutions;
+      }
+      throw new Error('Empty PDF notes batch');
+    };
+
+    const topicBatches = [];
+    for (let i = 0; i < topicsList.length; i += 3) {
+      topicBatches.push(topicsList.slice(i, i + 3));
+    }
+
+    const pdfConcepts = [];
+    for (let b = 0; b < topicBatches.length; b += 2) {
+      const group = topicBatches.slice(b, b + 2);
+      const groupRes = await Promise.all(group.map(async (tBatch) => {
+        try {
+          const resList = await synthesizePdfTopicBatch(tBatch);
+          const valid = resList.filter(c => c && Array.isArray(c.points) && c.points.length >= 2);
+          if (valid.length >= tBatch.length) return valid;
+          if (valid.length > 0) return valid;
+        } catch (batchErr) {
+          console.warn(`[OmniStudy AI] PDF notes batch retry per-topic (${batchErr.message})`);
+        }
+        const individual = [];
+        for (const singleT of tBatch) {
+          try {
+            const singleRes = await synthesizePdfTopicBatch([singleT]);
+            if (singleRes && singleRes[0]) individual.push(singleRes[0]);
+          } catch (tErr) {
+            console.warn(`[OmniStudy AI] PDF topic warning (${singleT.heading}): ${tErr.message}`);
+          }
+        }
+        return individual;
+      }));
+
+      for (const r of groupRes) {
+        if (Array.isArray(r)) pdfConcepts.push(...r);
+      }
+      if (b + 2 < topicBatches.length) await new Promise(r => setTimeout(r, 400));
+    }
+
+    if (pdfConcepts.length === 0) {
+      throw new Error('Could not synthesize notes from the uploaded PDF. Please try again.');
+    }
+
+    const upgradedPdfConcepts = await upgradeTrivialDiagrams(pdfConcepts, scanData.subject || targetExam);
+    const noteTitle = scanData.paperTitle || fileName.replace(/\.[^.]+$/, '');
+    const [pyqRes, mcqRes] = await Promise.allSettled([
+      searchExamPYQs(noteTitle, scanData.targetExam || targetExam, resolvedLang),
+      generateTop20MCQs(noteTitle, scanData.subject, scanData.targetExam || targetExam, upgradedPdfConcepts, resolvedLang)
+    ]);
+
+    const pdfPyqs = pyqRes.status === 'fulfilled' && Array.isArray(pyqRes.value?.pyqs) ? pyqRes.value.pyqs.slice(0, 8) : [];
+    const pdfMcqs = mcqRes.status === 'fulfilled' && Array.isArray(mcqRes.value)
+      ? mcqRes.value
+      : createFallbackTop20MCQs(noteTitle, scanData.subject, scanData.targetExam || targetExam, upgradedPdfConcepts, resolvedLang);
+
+    const assembledStudyPdf = {
+      title: noteTitle,
+      chapter: noteTitle,
+      subject: scanData.subject || 'PDF Study Notes',
+      targetExam: scanData.targetExam || targetExam,
+      teachingStyle: 'Handwritten Study Notes from Uploaded PDF',
+      detectedLanguage: resolvedLang,
+      overview: scanData.overview || `Complete handwritten study notes extracted from ${fileName}.`,
+      quickSummary: Array.isArray(scanData.quickSummary) ? scanData.quickSummary : [],
+      cueColumn: upgradedPdfConcepts.slice(0, 6).map(c => `${c.heading || 'Topic'}`),
+      keyConcepts: upgradedPdfConcepts,
+      formulas: upgradedPdfConcepts.flatMap(c => c.formulas || []),
+      importantPYQs: pdfPyqs,
+      practiceMCQs: pdfMcqs,
+      shortcutsAndTricks: Array.isArray(scanData.shortcutsAndTricks) ? scanData.shortcutsAndTricks : [],
+      mindMapNodes: upgradedPdfConcepts.slice(0, 12).map(c => `${scanData.subject || noteTitle} -> ${c.heading}`)
+    };
+
+    const healedStudyPdf = validateAndHealNoteSchema(assembledStudyPdf, noteTitle, resolvedLang, assembledStudyPdf.targetExam);
+    healedStudyPdf.language = resolvedLang;
+    healedStudyPdf.detectedLanguage = resolvedLang;
+    healedStudyPdf.isPYQPaper = true;
+    healedStudyPdf.sourceFileName = fileName;
+    console.log(`✓ [OmniStudy AI] Generated ${healedStudyPdf.keyConcepts.length} handwritten note topics from "${fileName}" (${resolvedLang})!`);
+    return healedStudyPdf;
+  }
+
+  // ── BRANCH B: Question Paper PDF -> Solve all questions in batches of 3 ──
   const solveBatch = async (qBatch) => {
     const qSpec = qBatch.map((q, idx) => `
 Question #${idx + 1}:
@@ -2167,7 +2788,7 @@ Return STRICT JSON ONLY:
 }`;
 
     const rawSol = await executeGeminiPrompt(solvePrompt, filePart, true, { temperature: 0.22, maxOutputTokens: 28672, timeout: 180000 });
-    const parsedSol = cleanAndParseJSON(rawSol);
+    const parsedSol = await parseJSONWithRepairRetry(rawSol, 'PDF Solutions Batch', '{ "solutions": [...] }');
     if (Array.isArray(parsedSol?.solutions) && parsedSol.solutions.length > 0) {
       return parsedSol.solutions;
     }

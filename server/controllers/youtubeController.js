@@ -6,6 +6,20 @@ import Note from '../models/Note.js';
 // Memory fallback store if MongoDB is not connected
 const memoryNotesStore = new Map();
 
+export async function persistNoteToStore(noteData) {
+  if (!noteData) return noteData;
+  const key = `${noteData.videoId || noteData.title || Date.now()}_${noteData.language || 'Hinglish'}`;
+  memoryNotesStore.set(key, noteData);
+  if (isMongoConnected()) {
+    try {
+      return await Note.create(noteData);
+    } catch (dbErr) {
+      console.warn('[OmniStudy AI] DB save skipped, stored in memory:', dbErr.message);
+    }
+  }
+  return noteData;
+}
+
 function isHighQualityCachedNote(noteObj, minRequiredConcepts) {
   if (!noteObj || !Array.isArray(noteObj.keyConcepts) || noteObj.keyConcepts.length < Math.min(4, minRequiredConcepts)) {
     return false;

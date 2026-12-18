@@ -7,6 +7,7 @@ import {
 import { searchPYQs, solvePYQPdfApi, translateNoteApi } from '../services/api';
 import { FormattedText } from '../utils/formatText';
 import { getUI, normalizeLangKey } from '../utils/i18n';
+import { copyToClipboard } from '../utils/clipboard';
 import NotebookNotesView from './NotebookNotesView';
 
 const POPULAR_SUBJECTS = [
@@ -77,34 +78,65 @@ export default function PYQFormulaHub({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
 
+  const compressImageDataUrl = (dataUrl, maxDim = 1800, quality = 0.82) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        if (scale >= 1 && dataUrl.length < 2_500_000) {
+          resolve({ dataUrl, mimeType: 'image/jpeg' });
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({ dataUrl: canvas.toDataURL('image/jpeg', quality), mimeType: 'image/jpeg' });
+      };
+      img.onerror = () => resolve({ dataUrl, mimeType: 'image/jpeg' });
+      img.src = dataUrl;
+    });
+
   const handleFilePicked = (file) => {
     if (!file) return;
     setPdfError(null);
 
     const ext = (file.name || '').toLowerCase().split('.').pop();
-    const allowedMimes = ['application/pdf', 'application/x-pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-    const allowedExts = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
-    if (!allowedMimes.includes((file.type || '').toLowerCase()) && !allowedExts.includes(ext)) {
+    const rawType = (file.type || '').toLowerCase().split(';')[0].trim();
+    const isPdf = rawType === 'application/pdf' || rawType === 'application/x-pdf' || ext === 'pdf';
+    const isImage = rawType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
+
+    if (!isPdf && !isImage && rawType && rawType !== 'application/octet-stream' && rawType !== 'binary/octet-stream') {
       setPdfError('Unsupported file format. Please upload a PDF (.pdf) or image (.png, .jpg, .webp).');
       return;
     }
 
-    if (file.size > 15 * 1024 * 1024) {
-      setPdfError('File size must be under 15 MB. Please compress or split large PDFs.');
+    if (file.size > 25 * 1024 * 1024) {
+      setPdfError('File size must be under 25 MB. Please compress or split large PDFs.');
       return;
     }
 
-    const inferredMime = file.type && allowedMimes.includes(file.type.toLowerCase())
-      ? (file.type === 'application/x-pdf' ? 'application/pdf' : file.type)
-      : (ext === 'pdf' ? 'application/pdf' : `image/${ext === 'jpg' ? 'jpeg' : ext}`);
+    const inferredMime = isPdf
+      ? 'application/pdf'
+      : (rawType && rawType.startsWith('image/') && rawType !== 'image/jpg' ? rawType : `image/${ext === 'png' || ext === 'webp' ? ext : 'jpeg'}`);
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
+      let finalBase64 = reader.result;
+      let finalMime = inferredMime;
+      if (isImage && file.size > 1.8 * 1024 * 1024) {
+        const compressed = await compressImageDataUrl(finalBase64);
+        finalBase64 = compressed.dataUrl;
+        finalMime = compressed.mimeType;
+      }
       setSelectedFile({
-        name: file.name,
+        name: file.name || (isPdf ? 'Uploaded_Document.pdf' : 'Uploaded_Photo.jpg'),
         size: file.size,
-        mimeType: inferredMime,
-        base64: reader.result
+        mimeType: finalMime,
+        base64: finalBase64
       });
     };
     reader.onerror = () => {
@@ -216,10 +248,12 @@ export default function PYQFormulaHub({
     setExpandedSolutions(prev => ({ ...prev, [idx]: !prev[idx] }));
   };
 
-  const copyFormula = (formulaText, idx) => {
-    navigator.clipboard.writeText(formulaText);
-    setCopiedFormula(idx);
-    setTimeout(() => setCopiedFormula(null), 2000);
+  const copyFormula = async (formulaText, idx) => {
+    const ok = await copyToClipboard(formulaText);
+    if (ok) {
+      setCopiedFormula(idx);
+      setTimeout(() => setCopiedFormula(null), 2000);
+    }
   };
 
   if (hubMode === 'upload' && solvedPaper) {
@@ -319,8 +353,9 @@ export default function PYQFormulaHub({
           onSubmit={handleSolveUploadedPaper}
           className="p-5 sm:p-7 rounded-2xl border shadow-sm mb-8 space-y-5 bg-white dark:bg-[#131B2E] border-[#E2E8F0] dark:border-[#23314F]"
         >
-          {/* Dropzone */}
-          <div
+          {/* Dropzone (<label> guarantees native mobile file picker works on Android/iOS/in-app browsers) */}
+          <label
+            htmlFor="pyq-pdf-upload-input"
             onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={(e) => {
@@ -329,8 +364,7 @@ export default function PYQFormulaHub({
               const f = e.dataTransfer?.files?.[0];
               if (f) handleFilePicked(f);
             }}
-            onClick={() => fileInputRef.current?.click()}
-            className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center cursor-pointer transition-all ${
+            className={`block rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center cursor-pointer transition-all ${
               isDragging
                 ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
                 : selectedFile
@@ -339,11 +373,12 @@ export default function PYQFormulaHub({
             }`}
           >
             <input
+              id="pyq-pdf-upload-input"
               ref={fileInputRef}
               type="file"
-              accept="application/pdf,image/png,image/jpeg,image/webp"
+              accept=".pdf,application/pdf,image/png,image/jpeg,image/jpg,image/webp,image/*"
               onChange={(e) => handleFilePicked(e.target.files?.[0])}
-              className="hidden"
+              className="sr-only"
             />
 
             {selectedFile ? (
@@ -351,7 +386,7 @@ export default function PYQFormulaHub({
                 <div className="w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                   <FileText className="w-6 h-6" />
                 </div>
-                <div className="font-bold text-sm text-slate-900 dark:text-white">
+                <div className="font-bold text-sm text-slate-900 dark:text-white break-all max-w-full px-2">
                   {selectedFile.name}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
@@ -360,6 +395,7 @@ export default function PYQFormulaHub({
                 <button
                   type="button"
                   onClick={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
                     setSelectedFile(null);
                     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -382,7 +418,7 @@ export default function PYQFormulaHub({
                 </p>
               </div>
             )}
-          </div>
+          </label>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:border-indigo-500">
@@ -621,10 +657,14 @@ export default function PYQFormulaHub({
                     const content = document.getElementById('pyq-results-section');
                     if (!content) return;
                     const blob = new Blob(['\ufeff', `<html><head><meta charset='utf-8'></head><body>${content.innerHTML}</body></html>`], { type: 'application/msword' });
+                    const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
-                    a.href = URL.createObjectURL(blob);
+                    a.href = url;
                     a.download = `${cleanTitle}_Formula_PYQs.doc`;
+                    document.body.appendChild(a);
                     a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(url), 10000);
                   }}
                   className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-sm transition-all"
                 >

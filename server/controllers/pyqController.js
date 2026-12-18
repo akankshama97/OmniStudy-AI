@@ -1,4 +1,30 @@
 import { searchExamPYQs, solvePYQPaperFromFile } from '../services/geminiService.js';
+import { persistNoteToStore } from './youtubeController.js';
+
+function normalizeUploadedMime(rawMime = '', fileName = '', base64Str = '') {
+  const clean = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const payload = base64Str.includes(',') ? base64Str.split(',')[1] : base64Str;
+
+  // Magic-byte sniffing for mobile browsers that report application/octet-stream or empty MIME
+  if (payload.startsWith('JVBERi0')) return 'application/pdf';
+  if (payload.startsWith('/9j/')) return 'image/jpeg';
+  if (payload.startsWith('iVBORw0KGgo')) return 'image/png';
+  if (payload.startsWith('UklGR')) return 'image/webp';
+
+  if (clean === 'application/x-pdf') return 'application/pdf';
+  if (clean === 'image/jpg') return 'image/jpeg';
+  if (['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(clean)) {
+    return clean;
+  }
+
+  const ext = String(fileName || '').toLowerCase().split('.').pop();
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+
+  return clean || 'application/octet-stream';
+}
 
 export const handlePYQSearch = async (req, res) => {
   try {
@@ -42,22 +68,33 @@ export const handlePYQPaperUpload = async (req, res) => {
       return res.status(400).json({ error: 'Please upload a PYQ question paper PDF or image.' });
     }
 
-    const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-    if (!allowed.includes(fileMimeType.toLowerCase())) {
+    const normalizedMime = normalizeUploadedMime(fileMimeType, fileName, fileBase64);
+    const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(normalizedMime)) {
       return res.status(400).json({ error: 'Unsupported file format. Please upload a PDF, PNG, JPG, or WebP file.' });
     }
 
     const solvedNote = await solvePYQPaperFromFile({
       fileBase64,
-      fileMimeType,
+      fileMimeType: normalizedMime,
       fileName,
       examOrUniversity,
       language
     });
 
+    const noteRecord = {
+      ...solvedNote,
+      noteVersion: 2,
+      videoId: `pdf_${Date.now()}`,
+      videoUrl: '',
+      channelTitle: solvedNote.sourceFileName || fileName,
+      createdAt: new Date()
+    };
+    const savedNote = await persistNoteToStore(noteRecord);
+
     return res.json({
       success: true,
-      note: solvedNote
+      note: savedNote
     });
   } catch (error) {
     console.error('Error solving PYQ PDF paper:', error);

@@ -13,6 +13,7 @@ import MindMapViewer from './MindMapViewer';
 import { downloadNotePdfApi, updateNoteApi } from '../services/api';
 import { cleanMathSymbols, cleanNoteText, cleanNoteHtml, FormattedText } from '../utils/formatText';
 import { getUI } from '../utils/i18n';
+import { copyToClipboard } from '../utils/clipboard';
 
 /**
  * Derives 20 high-yield practice MCQs from note concepts if not already persisted
@@ -657,11 +658,13 @@ export default function NotebookNotesView({
     });
   };
 
-  const handleCopyFormulaLatex = (formulaName, latexStr) => {
+  const handleCopyFormulaLatex = async (formulaName, latexStr) => {
     if (!latexStr) return;
-    navigator.clipboard.writeText(latexStr);
-    setCopiedFormulaName(formulaName);
-    setTimeout(() => setCopiedFormulaName(null), 2000);
+    const ok = await copyToClipboard(latexStr);
+    if (ok) {
+      setCopiedFormulaName(formulaName);
+      setTimeout(() => setCopiedFormulaName(null), 2000);
+    }
   };
 
   const getFontSizeClass = () => {
@@ -1310,7 +1313,7 @@ export default function NotebookNotesView({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
   // Direct 1-Click PDF Download (Reliable hidden-but-rendered container, multi-page A4 canvas slicing)
@@ -1379,9 +1382,11 @@ export default function NotebookNotesView({
       );
 
       const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
-      const scale = isMobileViewport
-        ? (contentHeight > 10000 ? 1.0 : 1.5)
-        : (contentHeight > 25000 ? 1.0 : (contentHeight > 12000 ? 1.5 : 2));
+      // Keep canvas safely below mobile browser pixel limits (~16.7M px on iOS/Android)
+      const maxPixels = isMobileViewport ? 10_500_000 : 28_000_000;
+      const maxSafeScale = Math.sqrt(maxPixels / (794 * contentHeight));
+      const baseScale = isMobileViewport ? 1.4 : 2;
+      const scale = Math.max(0.75, Math.min(baseScale, maxSafeScale));
 
       // 4. Record natural break boundaries from DOM elements (before destroying container)
       // This guarantees the PDF cuts ONLY at natural margins and NEVER cuts through text lines or boxes
@@ -1567,7 +1572,7 @@ export default function NotebookNotesView({
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);
-          URL.revokeObjectURL(url);
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
           setIsExportingPDF(false);
           return;
         }
@@ -2683,7 +2688,7 @@ export default function NotebookNotesView({
                           <button
                             type="button"
                             onClick={() => handleStartEditing()}
-                            className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 text-xs font-semibold flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer px-2 py-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 text-xs font-semibold flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer px-2 py-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
                             title="Edit this concept"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -3965,7 +3970,7 @@ export default function NotebookNotesView({
                     <li key={i} className="flex items-start gap-2">
                       <span className="font-bold text-blue-500 shrink-0">{i + 1}.</span>
                       <div>
-                        <strong className="text-slate-800 dark:text-slate-200">{c.heading.replace(/^\d+[\.\:\-\s]*/, '')}: </strong>
+                        <strong className="text-slate-800 dark:text-slate-200">{(c.heading || `Topic ${i + 1}`).replace(/^\d+[\.\:\-\s]*/, '')}: </strong>
                         <span className="text-slate-600 dark:text-slate-400">
                           {c.definitions && c.definitions[0] ? c.definitions[0].replace(/^📌\s*/, '').slice(0, 110) : (c.points && c.points[0]?.slice(0, 110))}
                         </span>
@@ -4092,7 +4097,7 @@ export default function NotebookNotesView({
                 placeholder="Search formula by name or symbol..."
                 value={formulaSearch}
                 onChange={(e) => setFormulaSearch(e.target.value)}
-                className="bg-transparent text-xs text-[#0F172A] dark:text-[#F8FAFC] placeholder-slate-400 focus:outline-none w-48 font-['Inter']"
+                className="bg-transparent text-xs text-[#0F172A] dark:text-[#F8FAFC] placeholder-slate-400 focus:outline-none w-full sm:w-48 font-['Inter']"
               />
             </div>
           </div>
@@ -4359,7 +4364,7 @@ export default function NotebookNotesView({
                       <p className="text-xs text-slate-500 mt-1">Here is how you performed on {note.chapter || note.title}</p>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-3 mb-8 text-center font-mono">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8 text-center font-mono">
                       <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20">
                         <span className="text-[10px] text-slate-500 block uppercase font-bold">Total Score</span>
                         <strong className="text-xl font-black text-blue-600">{res.marks} / {res.maxMarks}</strong>
@@ -4561,12 +4566,14 @@ export default function NotebookNotesView({
 
               {/* Copy Share Link */}
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(
+                onClick={async () => {
+                  const ok = await copyToClipboard(
                     `📚 ${note.chapter || note.title} - Topper Copy Notes (OmniStudy AI by Akanksha Maurya)\n${window.location.href}`
                   );
-                  setIsCopiedShareLink(true);
-                  setTimeout(() => setIsCopiedShareLink(false), 2000);
+                  if (ok) {
+                    setIsCopiedShareLink(true);
+                    setTimeout(() => setIsCopiedShareLink(false), 2000);
+                  }
                 }}
                 className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs"
               >

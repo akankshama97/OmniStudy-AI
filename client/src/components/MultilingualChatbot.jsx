@@ -8,6 +8,7 @@ import {
 import { solveDoubt, solveTimestampTutorApi, fetchTranscriptSnippetApi } from '../services/api';
 import { FormattedText } from '../utils/formatText';
 import { getUI } from '../utils/i18n';
+import { copyToClipboard } from '../utils/clipboard';
 
 const MULTILINGUAL_QUICK_PROMPTS = {
   English: [
@@ -313,25 +314,45 @@ export default function MultilingualChatbot({
     };
   }, []);
 
-  // Handle image file selection
+  // Handle image file selection (with mobile camera compression & extension fallback)
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    const ext = (file.name || '').toLowerCase().split('.').pop();
+    const isImage = (file.type || '').startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'heic'].includes(ext);
+    if (!isImage) {
       alert('Please select a valid image file (PNG, JPG, JPEG, WebP).');
       return;
     }
 
-    if (file.size > 15 * 1024 * 1024) {
-      alert('Image size exceeds 15MB. Please choose a smaller photo.');
+    if (file.size > 20 * 1024 * 1024) {
+      alert('Image size exceeds 20MB. Please choose a smaller photo.');
       return;
     }
 
     setSelectedImage(file);
     const reader = new FileReader();
     reader.onload = () => {
-      setImagePreview(reader.result);
+      const rawDataUrl = reader.result;
+      if (file.size <= 1.8 * 1024 * 1024) {
+        setImagePreview(rawDataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setImagePreview(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => setImagePreview(rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -492,10 +513,12 @@ export default function MultilingualChatbot({
     }
   };
 
-  const handleCopy = (text, index) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIdx(index);
-    setTimeout(() => setCopiedIdx(null), 2000);
+  const handleCopy = async (text, index) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedIdx(index);
+      setTimeout(() => setCopiedIdx(null), 2000);
+    }
   };
 
   const handleSpeak = (text, index) => {
@@ -731,7 +754,7 @@ export default function MultilingualChatbot({
       )}
 
       {/* ── Main Chat Stream ── */}
-      <div className="rounded-2xl border shadow-sm h-[580px] flex flex-col p-4 md:p-6 overflow-hidden bg-white dark:bg-[#131B2E] border-[#E2E8F0] dark:border-[#23314F]">
+      <div className="rounded-2xl border shadow-sm h-[65vh] min-h-[420px] max-h-[600px] flex flex-col p-3.5 sm:p-4 md:p-6 overflow-hidden bg-white dark:bg-[#131B2E] border-[#E2E8F0] dark:border-[#23314F]">
 
         {/* Message Stream */}
         <div className="flex-1 overflow-y-auto space-y-4 pr-1">
@@ -792,7 +815,7 @@ export default function MultilingualChatbot({
                   <span>{msg.time || 'Just now'}</span>
 
                   {msg.sender === 'ai' && (
-                    <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={() => handleSpeak(msg.text, idx)}
                         className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-[#64748B] dark:text-[#CBD5E1] transition-colors"
@@ -883,24 +906,22 @@ export default function MultilingualChatbot({
           }}
           className="flex items-center gap-2 p-1.5 rounded-xl border border-[#E2E8F0] dark:border-[#23314F] bg-[#F8FAFC] dark:bg-[#0B0F17] focus-within:bg-white dark:focus-within:bg-[#0B0F17] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all mt-2"
         >
-          {/* Hidden File Input */}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleImageSelect}
-            accept="image/*"
-            className="hidden"
-          />
-
-          {/* Photo Upload Button */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="p-2 rounded-lg text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-[#1B2640] transition-colors shrink-0"
+          {/* Accessible Photo Upload Label (works reliably on Android/iOS/in-app browsers) */}
+          <label
+            htmlFor="chatbot-photo-upload"
+            className="p-2 rounded-lg text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-[#1B2640] transition-colors shrink-0 cursor-pointer"
             title="Upload photo of question from notebook/book"
           >
+            <input
+              id="chatbot-photo-upload"
+              type="file"
+              ref={fileInputRef}
+              onChange={handleImageSelect}
+              accept="image/*"
+              className="sr-only"
+            />
             <ImageIcon className="w-4 h-4" />
-          </button>
+          </label>
 
           {/* Voice Doubt (Microphone) Button */}
           <button

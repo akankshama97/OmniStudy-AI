@@ -342,7 +342,7 @@ export default function SavedNotesList({ onSelectNote, onGoToGenerator, theme = 
                   </div>
 
                   <h3 className="font-bold text-sm leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors line-clamp-2 mb-2 text-[#0F172A] dark:text-[#F8FAFC] font-['Plus_Jakarta_Sans']">
-                    {noteItem.title}
+                    {noteItem.title || noteItem.chapter || 'Study Notes'}
                   </h3>
 
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8] line-clamp-3 mb-4 leading-relaxed font-['Inter']">

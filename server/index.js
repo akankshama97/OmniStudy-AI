@@ -76,13 +76,14 @@ if (fs.existsSync(clientIndexHtml)) {
     res.sendFile(clientIndexHtml);
   });
 } else {
-  // Root welcome & automatic redirect to frontend port 3000 in dev mode
+  // Root welcome & automatic redirect to frontend port 3000 in dev mode (works on localhost AND phone LAN IP)
   app.get('/', (req, res) => {
+    const devClientUrl = `http://${req.hostname || 'localhost'}:3000`;
     res.send(`<!DOCTYPE html>
 <html>
   <head>
     <title>OmniStudy AI</title>
-    <meta http-equiv="refresh" content="0;url=http://localhost:3000" />
+    <meta http-equiv="refresh" content="0;url=${devClientUrl}" />
     <style>
       body { font-family: system-ui, sans-serif; background: #0B0F17; color: #F8FAFC; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
       .card { background: #131B2E; padding: 2.5rem; border-radius: 1.5rem; border: 1px solid #23314F; text-align: center; max-width: 480px; }
@@ -94,7 +95,7 @@ if (fs.existsSync(clientIndexHtml)) {
     <div class="card">
       <h2>🚀 OmniStudy AI Server is Running</h2>
       <p>Redirecting to client application at port 3000...</p>
-      <a class="btn" href="http://localhost:3000">Open OmniStudy AI (Port 3000)</a>
+      <a class="btn" href="${devClientUrl}">Open OmniStudy AI (Port 3000)</a>
     </div>
   </body>
 </html>`);

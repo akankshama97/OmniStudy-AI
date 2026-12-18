@@ -393,6 +393,7 @@ export default function App() {
             <>
               <YouTubeInput
                 onProcessVideo={handleProcessVideo}
+                onOpenPdfUpload={() => navigate('/pyq')}
                 isLoading={isLoading}
                 error={error}
                 theme={theme}

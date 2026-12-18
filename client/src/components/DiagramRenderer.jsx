@@ -16,8 +16,6 @@ export default function DiagramRenderer({
   videoUrl = '',
   isDark = false
 }) {
-  if (!diagram) return null;
-
   const [svgRenderError, setSvgRenderError] = useState(false);
   const [renderedMermaid, setRenderedMermaid] = useState(null);
   const containerRef = useRef(null);
@@ -29,7 +27,7 @@ export default function DiagramRenderer({
     labels = [],
     svg_or_mermaid = '',
     isStandardDiagram = false,
-  } = diagram;
+  } = diagram || {};
 
   // Convert timestamp to seconds for YouTube jump link
   const getSecondsFromTimestamp = (timeStr) => {
@@ -40,13 +38,16 @@ export default function DiagramRenderer({
     return 0;
   };
 
-  const jumpSeconds = getSecondsFromTimestamp(diagram.timestamp || timestamp);
+  const jumpSeconds = getSecondsFromTimestamp(diagram?.timestamp || timestamp);
   const watchUrl = videoUrl
     ? (videoUrl.includes('?') ? `${videoUrl}&t=${jumpSeconds}s` : `${videoUrl}?t=${jumpSeconds}s`)
     : `https://www.youtube.com/results?search_query=${encodeURIComponent(heading)}`;
 
   // Mermaid render effect if type is mermaid
   useEffect(() => {
+    if (!diagram) return;
+    setSvgRenderError(false);
+    setRenderedMermaid(null);
     const isMermaid = type === 'mermaid' || (svg_or_mermaid && /^(graph|flowchart|sequenceDiagram|classDiagram)/i.test(svg_or_mermaid.trim()));
     if (isMermaid && typeof window !== 'undefined' && window.mermaid) {
       try {
@@ -67,7 +68,9 @@ export default function DiagramRenderer({
         setSvgRenderError(true);
       }
     }
-  }, [svg_or_mermaid, isDark, type]);
+  }, [diagram, svg_or_mermaid, isDark, type]);
+
+  if (!diagram) return null;
 
   // Adapt SVG for authentic Blue & Black Pen Student Notebook Copy Drawing
   const adaptForNotebookPen = (rawSvg) => {

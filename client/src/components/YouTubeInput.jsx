@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import {
   ArrowRight, Loader2, Clipboard, AlertCircle, Sparkles, Youtube, Check, ChevronDown, Clock,
-  Cpu, Atom, Network, BookOpen, Play, Target, CheckCircle2
+  Cpu, Atom, Network, BookOpen, Play, Target, CheckCircle2, FileText
 } from 'lucide-react';
 import { getUI } from '../utils/i18n';
 
@@ -111,6 +111,7 @@ const PROGRESS_STEPS = [
 
 export default function YouTubeInput({
   onProcessVideo,
+  onOpenPdfUpload,
   isLoading,
   error,
   theme = 'system',
@@ -176,25 +177,38 @@ export default function YouTubeInput({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!url.trim()) {
+    const rawInput = url.trim();
+    if (!rawInput) {
       if (inputRef.current) inputRef.current.focus();
       return;
+    }
+    // Mobile YouTube Share often copies "Video Title https://youtu.be/xxxx"
+    const urlMatch = rawInput.match(/(https?:\/\/[^\s]+|(?:www\.)?(?:youtube\.com|youtu\.be|m\.youtube\.com)\/[^\s]+)/i);
+    let normalizedUrl = urlMatch ? urlMatch[1] : rawInput;
+    if (!/^https?:\/\//i.test(normalizedUrl) && /youtube\.com|youtu\.be/i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
     }
     const finalExam = selectedExam === 'Other'
       ? (otherExamText.trim() || 'Other Exam')
       : selectedExam;
-    onProcessVideo(url.trim(), finalExam, 'detailed', null);
+    onProcessVideo(normalizedUrl, finalExam, 'detailed', null);
   };
 
   const handlePaste = async () => {
     try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        setUrl(text.trim());
-        setCopiedPaste(true);
-        setTimeout(() => setCopiedPaste(false), 1500);
+      if (navigator?.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          setUrl(text.trim());
+          setCopiedPaste(true);
+          setTimeout(() => setCopiedPaste(false), 1500);
+          return;
+        }
       }
     } catch (err) {}
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
   };
 
   const handlePresetSelect = (preset) => {
@@ -267,6 +281,17 @@ export default function YouTubeInput({
               <span className="whitespace-nowrap">{hero.fullPlaylist}</span>
               <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 font-bold leading-none border border-amber-200 dark:border-amber-800 whitespace-nowrap">{hero.badgeNew}</span>
             </button>
+
+            {onOpenPdfUpload && (
+              <button
+                type="button"
+                onClick={onOpenPdfUpload}
+                className="flex-1 md:flex-initial px-2 py-1.5 md:px-4 md:py-2 rounded-lg text-[13px] md:text-xs transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 text-indigo-600 dark:text-indigo-400 hover:bg-white dark:hover:bg-[#1B2640] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">PDF → Notes</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-col md:flex-row items-stretch gap-2.5 md:gap-2">
@@ -275,7 +300,8 @@ export default function YouTubeInput({
               <Youtube className="w-5 h-5 text-red-500 shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
-                type="url"
+                type="text"
+                inputMode="url"
                 placeholder={isPlaylist ? hero.placeholderPlaylist : hero.placeholderVideo}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
