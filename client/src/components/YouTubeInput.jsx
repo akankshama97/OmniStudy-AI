@@ -100,14 +100,12 @@ const EXAM_OPTIONS_MORE = [
 const ALL_EXAM_OPTIONS = [...EXAM_OPTIONS_PRIMARY, ...EXAM_OPTIONS_MORE];
 
 const PROGRESS_STEPS = [
-  "Part 1 of 8: Fetching lecture metadata, board frames & audio track...",
-  "Part 2 of 8: Splitting into 10-15 min overlapping thematic segments...",
-  "Part 3 of 8: Extracting blackboard text, equations, derivations & teacher tips...",
-  "Part 4 of 8: Generating clean labelled SVGs and standard textbook diagrams...",
-  "Part 5 of 8: Formatting KaTeX mathematical equations & comparison tables...",
-  "Part 6 of 8: Running verification pass against transcript to ensure zero missed topics...",
-  "Part 7 of 8: Curating TOP 5 exam PYQs with step-by-step solutions & elimination tricks...",
-  "Part 8 of 8: Finalizing student copy notebook, interactive mind map & audio summary...",
+  "Step 1 of 6: Fetching lecture metadata, chapters & YouTube transcript...",
+  "Step 2 of 6: Mapping exact chronological lecture topics from 00:00 to end...",
+  "Step 3 of 6: Writing detailed classroom explanations, derivations & teacher examples...",
+  "Step 4 of 6: Drawing custom topic-specific SVG diagrams & comparison tables...",
+  "Step 5 of 6: Deduplicating points and curating verified PYQs & Top 20 MCQs...",
+  "Step 6 of 6: Finalizing your interactive student notebook & mind map...",
 ];
 
 export default function YouTubeInput({
@@ -115,7 +113,9 @@ export default function YouTubeInput({
   isLoading,
   error,
   theme = 'system',
-  isDark = false
+  isDark = false,
+  geminiConfigured = true,
+  onOpenApiSettings
 }) {
   const [url, setUrl] = useState('');
   const [inputMode, setInputMode] = useState('lecture'); // 'lecture' | 'playlist'
@@ -449,11 +449,22 @@ export default function YouTubeInput({
 
         {/* ── Error Display ── */}
         {error && (
-          <div className="mt-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl p-3 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5 animate-fade-slide-up" role="alert">
+          <div className="mt-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl p-3.5 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5 animate-fade-slide-up" role="alert">
             <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="flex-1">
-              <span className="font-bold block">Notice:</span>
-              <p className="leading-relaxed">{error}</p>
+            <div className="flex-1 space-y-2">
+              <div>
+                <span className="font-bold block">Could not generate notes:</span>
+                <p className="leading-relaxed">{error}</p>
+              </div>
+              {onOpenApiSettings && (!geminiConfigured || /api key|quota|401|missing/i.test(error)) && (
+                <button
+                  type="button"
+                  onClick={onOpenApiSettings}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <span>⚙️ Add / Update Gemini API Key</span>
+                </button>
+              )}
             </div>
           </div>
         )}

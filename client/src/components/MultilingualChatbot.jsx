@@ -416,12 +416,12 @@ export default function MultilingualChatbot({
       setTutorDoubt('');
     } catch (err) {
       console.warn('Timestamp tutor query error:', err.message);
-      const fallbackMsg = `[Timestamp ${ts}]:\nTeacher is explaining the key derivation step at this moment.\n- Why this step: We maintain dimensional consistency and boundary conditions.\n- Real-life Analogy: Think of it like balancing a seesaw — whatever weight you add on one side must be counterbalanced.\n- Check Question: Can you tell what happens to the result if the initial parameter becomes zero?`;
+      const errorDetail = err.response?.data?.error || err.message || 'Unable to reach AI Tutor.';
       setMessages(prev => [
         ...prev,
         {
           sender: 'ai',
-          text: fallbackMsg,
+          text: `⚠️ Error resolving timestamp [${ts}]: ${errorDetail}`,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isTimestampTutor: true,
           timestamp: ts

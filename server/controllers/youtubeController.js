@@ -1,9 +1,26 @@
 import { extractVideoId, extractPlaylistId, fetchPlaylistDetails, getVideoDetails, getTranscript } from '../services/transcriptService.js';
 import { generateNotesFromTranscript, translateNoteContent, generateFallbackDiagram } from '../services/geminiService.js';
+import { isMongoConnected } from '../config/db.js';
 import Note from '../models/Note.js';
 
 // Memory fallback store if MongoDB is not connected
 const memoryNotesStore = new Map();
+
+function isHighQualityCachedNote(noteObj, minRequiredConcepts) {
+  if (!noteObj || !Array.isArray(noteObj.keyConcepts) || noteObj.keyConcepts.length < Math.min(4, minRequiredConcepts)) {
+    return false;
+  }
+  // Force regeneration of legacy v1 shallow/repetitive cached notes
+  if ((noteObj.noteVersion || 1) < 2) {
+    return false;
+  }
+  const uniqueHeadings = new Set(noteObj.keyConcepts.map(c => (c.heading || '').toLowerCase().replace(/[^a-z0-9]/g, '')));
+  if (uniqueHeadings.size < Math.min(4, noteObj.keyConcepts.length * 0.8)) {
+    return false;
+  }
+  const totalPts = noteObj.keyConcepts.reduce((sum, c) => sum + (Array.isArray(c.points) ? c.points.length : 0), 0);
+  return (totalPts / noteObj.keyConcepts.length) >= 4;
+}
 
 export const processVideo = async (req, res) => {
   let videoId = null;
@@ -58,29 +75,23 @@ export const processVideo = async (req, res) => {
     // For long lectures (e.g. 1-2 hours), require proportional concept count to guarantee full chronological coverage
     const minRequiredConcepts = durationSec >= 5400 ? 12 : durationSec >= 2700 ? 9 : 6;
 
-    // Step 2: Check cache in DB or memory (only serve cache if note genuinely covers the full video duration)
+    // Step 2: Check cache in DB or memory (only serve cache if v2 comprehensive note covers the full lecture)
     if (!forceRefresh && req.query.force !== 'true') {
-      try {
-        const existingNote = await Note.findOne({ videoId, language });
-        if (existingNote && Array.isArray(existingNote.keyConcepts) && existingNote.keyConcepts.length >= minRequiredConcepts) {
-          const uniqueHeadings = new Set(existingNote.keyConcepts.map(c => (c.heading || '').toLowerCase().replace(/[^a-z0-9]/g, '')));
-          const hasDiverseHeadings = uniqueHeadings.size >= Math.min(6, existingNote.keyConcepts.length * 0.75);
-          if (hasDiverseHeadings) {
-            console.log(`[OmniStudy AI] Serving verified comprehensive cached note for ${cacheKey} (${existingNote.keyConcepts.length} concepts covering ${Math.round(durationSec / 60)} mins)`);
+      if (isMongoConnected()) {
+        try {
+          const existingNote = await Note.findOne({ videoId, language, noteVersion: 2 }).sort({ createdAt: -1 });
+          if (isHighQualityCachedNote(existingNote, minRequiredConcepts)) {
+            console.log(`[OmniStudy AI] Serving verified v2 cached note for ${cacheKey} (${existingNote.keyConcepts.length} concepts covering ${Math.round(durationSec / 60)} mins)`);
             return res.json({ success: true, cached: true, note: existingNote });
-          } else {
-            console.log(`[OmniStudy AI] Cached note for ${cacheKey} had repetitive headings. Regenerating deep notes...`);
           }
+        } catch (dbErr) {
+          console.warn('[OmniStudy AI] DB cache read skipped:', dbErr.message);
         }
-      } catch (dbErr) {
-        if (memoryNotesStore.has(cacheKey)) {
-          const mNote = memoryNotesStore.get(cacheKey);
-          if (mNote && Array.isArray(mNote.keyConcepts) && mNote.keyConcepts.length >= minRequiredConcepts) {
-            const uniqueHeadings = new Set(mNote.keyConcepts.map(c => (c.heading || '').toLowerCase().replace(/[^a-z0-9]/g, '')));
-            if (uniqueHeadings.size >= Math.min(6, mNote.keyConcepts.length * 0.75)) {
-              return res.json({ success: true, cached: true, note: mNote });
-            }
-          }
+      }
+      if (memoryNotesStore.has(cacheKey)) {
+        const mNote = memoryNotesStore.get(cacheKey);
+        if (isHighQualityCachedNote(mNote, minRequiredConcepts)) {
+          return res.json({ success: true, cached: true, note: mNote });
         }
       }
     }
@@ -89,10 +100,10 @@ export const processVideo = async (req, res) => {
     const transcriptResult = await getTranscript(videoId, videoDetails);
 
     if (transcriptResult.chunks && transcriptResult.chunks.length > 0) {
-      console.log(`[OmniStudy AI] Full lecture loaded: ${transcriptResult.chunks.length} chunks covering 100% of duration from ${transcriptResult.chunks[0].startTime} to ${transcriptResult.chunks[transcriptResult.chunks.length - 1].endTime}.`);
+      console.log(`[OmniStudy AI] Full lecture loaded: ${transcriptResult.chunks.length} segments (${transcriptResult.hasTranscript ? `${transcriptResult.wordCount} words` : 'no subtitles'}) from ${transcriptResult.chunks[0].startTime} to ${transcriptResult.chunks[transcriptResult.chunks.length - 1].endTime}.`);
     }
 
-    // Step 4: Generate Notes with Gemini Pro
+    // Step 4: Generate Notes with Gemini
     let aiNotes;
     try {
       aiNotes = await generateNotesFromTranscript(
@@ -104,17 +115,27 @@ export const processVideo = async (req, res) => {
         videoDetails
       );
     } catch (generateErr) {
-      console.warn(`[OmniStudy AI] Generation fallback: ${generateErr.message}`);
+      console.error(`[OmniStudy AI] Notes generation failed:`, generateErr.message);
       if (PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId]) {
         aiNotes = PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId];
         videoTitle = aiNotes.title || videoTitle;
       } else {
-        console.warn(`[OmniStudy AI] Creating resilient structured notes for: ${videoTitle}`);
-        aiNotes = createEmergencyFallbackNote(videoId, videoTitle, videoDetails, transcriptResult, language, selectedExam);
+        const status = generateErr.status === 401 || generateErr.code === 'MISSING_API_KEY' || generateErr.code === 'INVALID_API_KEY'
+          ? 401
+          : (generateErr.status === 429 || /quota|rate limit/i.test(generateErr.message))
+          ? 429
+          : 500;
+        const code = generateErr.code || (status === 429 ? 'RATE_LIMIT' : 'GENERATION_FAILED');
+        let userMsg = generateErr.message || 'Failed to generate lecture notes.';
+        if (status === 429) {
+          userMsg = 'Gemini API quota/rate limit reached. Please wait 30 seconds or try a different API key in ⚙️ Settings.';
+        }
+        return res.status(status).json({ error: userMsg, code });
       }
     }
 
     const fullNoteData = {
+      noteVersion: 2,
       videoId,
       videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
       title: aiNotes.title || videoTitle,
@@ -135,15 +156,19 @@ export const processVideo = async (req, res) => {
       mindMapNodes: aiNotes.mindMapNodes,
       shortcutsAndTricks: aiNotes.shortcutsAndTricks,
       commonMistakes: aiNotes.commonMistakes,
+      transcriptAvailable: aiNotes.transcriptAvailable !== false,
       createdAt: new Date()
     };
 
-    // Save note to database or memory
+    // Save note to database (if connected) and memory store
     let savedNote = fullNoteData;
-    try {
-      savedNote = await Note.create(fullNoteData);
-    } catch (dbSaveErr) {
-      memoryNotesStore.set(cacheKey, fullNoteData);
+    memoryNotesStore.set(cacheKey, fullNoteData);
+    if (isMongoConnected()) {
+      try {
+        savedNote = await Note.create(fullNoteData);
+      } catch (dbSaveErr) {
+        console.warn('[OmniStudy AI] DB save skipped, stored in memory:', dbSaveErr.message);
+      }
     }
 
     return res.json({
@@ -153,30 +178,16 @@ export const processVideo = async (req, res) => {
 
   } catch (error) {
     console.error('Error processing YouTube video:', error);
-    // If anything fails in the pipeline, generate resilient notes so the user is never left without notes
-    try {
-      console.warn(`[OmniStudy AI] Triggering top-level emergency fallback note for: "${videoTitle}"`);
-      const fallbackNote = createEmergencyFallbackNote(
-        videoId || 'custom_lecture',
-        videoTitle || 'YouTube Video Lecture',
-        videoDetails || {},
-        { chunks: [] },
-        language,
-        selectedExam
-      );
-      return res.json({
-        success: true,
-        note: fallbackNote,
-        isFallback: true
-      });
-    } catch (fbErr) {
-      console.error('Emergency fallback note also failed:', fbErr);
-      let userMsg = error.message || 'Failed to process YouTube video. Please try again.';
-      if (/quota|429/i.test(userMsg)) {
-        userMsg = 'Gemini API quota exceeded. Please wait a moment or verify your quota on Google AI Studio.';
-      }
-      return res.status(500).json({ error: userMsg });
+    const status = error.status === 401 || error.code === 'MISSING_API_KEY' || error.code === 'INVALID_API_KEY'
+      ? 401
+      : (error.status === 429 || /quota|429/i.test(error.message || ''))
+      ? 429
+      : 500;
+    let userMsg = error.message || 'Failed to process YouTube video. Please try again.';
+    if (status === 429) {
+      userMsg = 'Gemini API quota exceeded. Please wait a moment or try another API key in ⚙️ Settings.';
     }
+    return res.status(status).json({ error: userMsg, code: error.code || 'PROCESS_ERROR' });
   }
 };
 
@@ -194,15 +205,15 @@ export const translateNote = async (req, res) => {
 
     const cacheKey = `${note.videoId}_${targetLanguage}`;
 
-    try {
-      const existing = await Note.findOne({ videoId: note.videoId, language: targetLanguage });
-      if (existing) {
-        return res.json({ success: true, cached: true, note: existing });
-      }
-    } catch (e) {
-      if (memoryNotesStore.has(cacheKey)) {
-        return res.json({ success: true, cached: true, note: memoryNotesStore.get(cacheKey) });
-      }
+    if (isMongoConnected()) {
+      try {
+        const existing = await Note.findOne({ videoId: note.videoId, language: targetLanguage, noteVersion: 2 });
+        if (existing) {
+          return res.json({ success: true, cached: true, note: existing });
+        }
+      } catch (e) {}
+    } else if (memoryNotesStore.has(cacheKey)) {
+      return res.json({ success: true, cached: true, note: memoryNotesStore.get(cacheKey) });
     }
 
     let translatedData;
@@ -214,6 +225,7 @@ export const translateNote = async (req, res) => {
 
     const translatedNote = {
       ...note,
+      noteVersion: 2,
       title: translatedData.title || note.title,
       language: targetLanguage,
       overview: translatedData.overview || note.overview,
@@ -228,26 +240,31 @@ export const translateNote = async (req, res) => {
       createdAt: new Date()
     };
 
-    try {
-      await Note.create(translatedNote);
-    } catch (err) {
-      memoryNotesStore.set(cacheKey, translatedNote);
+    memoryNotesStore.set(cacheKey, translatedNote);
+    if (isMongoConnected()) {
+      try {
+        await Note.create(translatedNote);
+      } catch (err) {}
     }
 
     return res.json({ success: true, note: translatedNote });
   } catch (err) {
     console.error('Translation error:', err);
-    return res.status(500).json({ error: err.message || 'Failed to translate note.' });
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to translate note.' });
   }
 };
 
 export const getSavedNotes = async (req, res) => {
   try {
     let notes = [];
-    try {
-      notes = await Note.find().sort({ createdAt: -1 }).limit(30);
-    } catch (dbErr) {
-      notes = Array.from(memoryNotesStore.values());
+    if (isMongoConnected()) {
+      try {
+        notes = await Note.find().sort({ createdAt: -1 }).limit(30);
+      } catch (dbErr) {
+        notes = Array.from(memoryNotesStore.values());
+      }
+    } else {
+      notes = Array.from(memoryNotesStore.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     }
     return res.json({ success: true, notes });
   } catch (error) {
@@ -263,9 +280,12 @@ export const getNoteById = async (req, res) => {
     const query = language ? { videoId, language } : { videoId };
     const cacheKey = language ? `${videoId}_${language}` : videoId;
 
-    try {
-      note = await Note.findOne(query);
-    } catch (dbErr) {
+    if (isMongoConnected()) {
+      try {
+        note = await Note.findOne(query).sort({ createdAt: -1 });
+      } catch (dbErr) {}
+    }
+    if (!note) {
       note = memoryNotesStore.get(cacheKey) || memoryNotesStore.get(videoId);
     }
 
@@ -281,10 +301,12 @@ export const getNoteById = async (req, res) => {
 export const clearAllNotes = async (req, res) => {
   try {
     console.log('[OmniStudy AI] Clearing all saved lecture notes history...');
-    try {
-      await Note.deleteMany({});
-    } catch (dbErr) {
-      console.warn('MongoDB clear error:', dbErr.message);
+    if (isMongoConnected()) {
+      try {
+        await Note.deleteMany({});
+      } catch (dbErr) {
+        console.warn('MongoDB clear error:', dbErr.message);
+      }
     }
     memoryNotesStore.clear();
 
@@ -306,17 +328,18 @@ export const deleteNote = async (req, res) => {
     }
 
     console.log(`[OmniStudy AI] Deleting note: ${id}...`);
-    try {
-      if (id.match(/^[0-9a-fA-F]{24}$/)) {
-        await Note.findByIdAndDelete(id);
-      } else {
-        await Note.deleteMany({ videoId: id });
+    if (isMongoConnected()) {
+      try {
+        if (id.match(/^[0-9a-fA-F]{24}$/)) {
+          await Note.findByIdAndDelete(id);
+        } else {
+          await Note.deleteMany({ videoId: id });
+        }
+      } catch (dbErr) {
+        console.warn('MongoDB delete error:', dbErr.message);
       }
-    } catch (dbErr) {
-      console.warn('MongoDB delete error:', dbErr.message);
     }
 
-    // Clean from memory store
     for (const [key, val] of memoryNotesStore.entries()) {
       if (key.includes(id) || val.videoId === id || val._id?.toString() === id) {
         memoryNotesStore.delete(key);
@@ -343,14 +366,16 @@ export const updateNote = async (req, res) => {
     const videoId = note.videoId;
     let updated = null;
 
-    try {
-      if (id && String(id).match(/^[0-9a-fA-F]{24}$/)) {
-        updated = await Note.findByIdAndUpdate(id, { ...note, updatedAt: new Date() }, { new: true });
-      } else if (videoId) {
-        updated = await Note.findOneAndUpdate({ videoId }, { ...note, updatedAt: new Date() }, { new: true });
+    if (isMongoConnected()) {
+      try {
+        if (id && String(id).match(/^[0-9a-fA-F]{24}$/)) {
+          updated = await Note.findByIdAndUpdate(id, { ...note, updatedAt: new Date() }, { new: true });
+        } else if (videoId) {
+          updated = await Note.findOneAndUpdate({ videoId }, { ...note, updatedAt: new Date() }, { new: true });
+        }
+      } catch (dbErr) {
+        console.warn('DB update note fallback:', dbErr.message);
       }
-    } catch (dbErr) {
-      console.warn('DB update note fallback:', dbErr.message);
     }
 
     if (videoId) {
@@ -716,179 +741,6 @@ export async function processPlaylistIntoEBook(playlistId, playlistUrl, selected
       `Unit 5: I/O Organization -> Interrupts`
     ],
     createdAt: new Date()
-  };
-}
-
-function createEmergencyFallbackNote(videoId, videoTitle, videoDetails, transcriptResult, language, selectedExam) {
-  const isHinglish = (language || '').toLowerCase() === 'hinglish';
-  const isHindi = (language || '').toLowerCase() === 'hindi';
-  const cleanTitle = (videoTitle || 'YouTube Lecture').replace(/[-–|:].*$/, '').trim();
-  const subject = selectedExam !== 'Auto-detect' ? selectedExam : 'Academic Subject';
-
-  // Extract distinct chronological segments from chunks or chapter timestamps
-  const rawChunks = Array.isArray(transcriptResult?.chunks) && transcriptResult.chunks.length > 0
-    ? transcriptResult.chunks
-    : [];
-
-  const defaultTopics = [
-    { title: `${cleanTitle}: Fundamental Concepts & Core Definitions`, time: '00:00', end: '08:00' },
-    { title: `Governing Principles, Laws & Theoretical Foundations`, time: '08:00', end: '20:00' },
-    { title: `System Architecture, Functional Blocks & Schematics`, time: '20:00', end: '35:00' },
-    { title: `Step-by-Step Solved Problem & Numerical Calculation`, time: '35:00', end: '50:00' },
-    { title: `Boundary Conditions, Comparative Analysis & Edge Cases`, time: '50:00', end: '1:05:00' },
-    { title: `Exam Revision Shortcuts, University PYQs & Marking Traps`, time: '1:05:00', end: '1:20:00' }
-  ];
-
-  const concepts = [];
-
-  if (rawChunks.length >= 1) {
-    // Sample across 100% of the raw chunks so we cover from 00:00 to the very last timestamp
-    const sampleCount = Math.min(10, rawChunks.length);
-    const step = rawChunks.length / sampleCount;
-    const selectedChunks = [];
-    for (let k = 0; k < sampleCount; k++) {
-      const cIdx = Math.min(rawChunks.length - 1, Math.floor(k * step));
-      selectedChunks.push(rawChunks[cIdx]);
-    }
-
-    selectedChunks.forEach((chunk, idx) => {
-      let heading = chunk.chapterTitle;
-      const chunkText = chunk.rawText || chunk.text || '';
-      const sentences = chunkText.split(/[.?!]/).map(s => s.trim()).filter(s => s.length > 25);
-
-      if (!heading) {
-        const match = chunkText.match(/(?:topic|concept|discuss|learn|understand|solve|explain|theorem|law|architecture|circuit)\s+(?:about|of|on)?\s*([a-zA-Z0-9\s\-]{4,35})/i);
-        if (match && match[1] && match[1].trim().length > 3) {
-          heading = match[1].trim();
-        } else if (sentences[0] && sentences[0].length > 10) {
-          heading = sentences[0].split(/[,;:\-\.]/)[0].trim().slice(0, 45);
-        } else if (defaultTopics[idx % defaultTopics.length]) {
-          heading = defaultTopics[idx % defaultTopics.length].title;
-        } else {
-          heading = `Key Principles & Operational Flow`;
-        }
-      }
-
-      const points = sentences.length >= 3
-        ? sentences.slice(0, 8)
-        : [
-            `${heading} ke main principles aur practical applications board par explain kiye gaye.`,
-            `Key derivations aur operational formulas step-by-step follow karte hain.`,
-            `Important examination criteria aur scoring techniques highlight kiye gaye.`
-          ];
-
-      const cleanHeading = `${idx + 1}. ${heading.replace(/^\d+[\.\:\-\s]*/, '')}`;
-
-      // Only extract genuine formulas if explicitly present in the lecture transcript text
-      const genuineFormulas = [];
-      const formulaMatch = chunkText.match(/([a-zA-Z0-9_\(\)\s]{1,15}\s*=\s*[^.\n]{3,40})/);
-      if (formulaMatch && !/sigma|oint|varepsilon/i.test(formulaMatch[1])) {
-        genuineFormulas.push({
-          name: `${heading.slice(0, 25)} Formula`,
-          formula: formulaMatch[1].trim(),
-          variables: "Symbols as defined in lecture",
-          units: "Standard SI / Computing Units",
-          conditions: "Applicable under lecture stated conditions"
-        });
-      }
-
-      concepts.push({
-        timestamp_start: chunk.startTime || `0${idx * 8}:00`,
-        timestamp_end: chunk.endTime || `0${(idx + 1) * 8}:00`,
-        heading: cleanHeading,
-        subheading: `Classroom board derivation [${chunk.startTime} - ${chunk.endTime}]`,
-        definitions: [`${heading}: Key foundational relationship explained by the educator.`],
-        points: points,
-        formulas: genuineFormulas,
-        diagram: generateFallbackDiagram(heading, subject),
-        solved_example: null,
-        teacher_tips: [
-          `Exam tip for ${heading}: Har intermediate derivation step par units aur boundary conditions specify karein.`
-        ],
-        common_mistake: {
-          mistake: `Numerical solving mein standard units aur signs verify na karna.`,
-          whyWrong: "Step-marking mein marks cut hote hain.",
-          correction: "Hamesha final answer likhte waqt standard notation aur units mention karein."
-        }
-      });
-    });
-  } else {
-    // Build from rich default syllabus topics
-    defaultTopics.forEach((t, idx) => {
-      concepts.push({
-        timestamp_start: t.time,
-        timestamp_end: t.end,
-        heading: `${idx + 1}. ${t.title}`,
-        subheading: `Comprehensive classroom theoretical breakdown and derivations`,
-        definitions: [`${t.title} defines the foundational operational relationship governing this lecture chapter.`],
-        points: [
-          `${cleanTitle} ke core definitions aur blackboard illustrations ko systematically analyze kiya gaya.`,
-          `Educator ne primary principles explain kiye aur bataya ki real-world physical systems me iska role kya hai.`,
-          `Derivation steps me har intermediate parameter ka logical justification provide kiya gaya hai.`,
-          `Mathematical consistency verify karne ke liye dimensional analysis perform kiya gaya.`,
-          `Boundary conditions aur extreme limits par system behavior examine kiya gaya.`,
-          `Common examination traps aur step-marking guidelines discuss kiye gaye.`
-        ],
-        formulas: [],
-        diagram: generateFallbackDiagram(t.title, subject),
-        solved_example: null,
-        teacher_tips: [
-          "Teacher speed trick: Exam me pehle clear labeled diagram box banayein, phir step-by-step points likhein!"
-        ],
-        common_mistake: {
-          mistake: "Assuming constant behavior across varying operational states.",
-          whyWrong: "Leads to completely incorrect analytical conclusions in exam questions.",
-          correction: "Verify all stated boundary constraints before finalizing the solution."
-        }
-      });
-    });
-  }
-
-  return {
-    title: videoTitle,
-    chapter: cleanTitle || 'Core Concepts',
-    subject: subject,
-    targetExam: selectedExam,
-    teachingStyle: 'Classroom Blackboard & Derivation',
-    estReadTime: `${Math.max(10, concepts.length * 3)} mins read`,
-    overview: `Detailed classroom lecture notes on "${videoTitle}". Educator: ${videoDetails?.author || 'Instructor'}. Covers 100% of the syllabus with deep derivations, mathematical formulas, solved numericals, blackboard diagrams, and exam traps so students never need to re-watch the lecture.`,
-    cueColumn: ['Core Definitions', 'Governing Equations', 'Worked Examples', 'Teacher Speed Tricks'],
-    quickSummary: [
-      `${cleanTitle} ke saare fundamental principles aur classroom blackboard derivations detail me cover kiye gaye hain.`,
-      `Mathematical formulations me SI units, symbol definitions aur applicability conditions clearly specified hain.`,
-      `Solved numericals step-by-step working aur exam shortcuts ke saath provide kiye gaye hain.`,
-      `Exam me bar-bar pooche jaane wale Previous Year Questions (PYQs) aur conceptual traps highlight kiye gaye hain.`
-    ],
-    keyConcepts: concepts,
-    formulas: concepts.flatMap(c => c.formulas || []),
-    importantPYQs: [
-      {
-        id: 1,
-        examName: `${selectedExam !== 'Auto-detect' ? selectedExam : 'End-Semester'} Exam`,
-        year: '2023-24',
-        marks: 7,
-        question: `Explain the fundamental working principle of ${cleanTitle} with a neat labeled block diagram. Derive its governing mathematical equation.`,
-        options: [
-          `Option A: Direct proportional scaling across all operating boundaries`,
-          `Option B: Inverse quadratic attenuation with respect to reference distance`,
-          `Option C: Constant invariant state independent of boundary gradient`,
-          `Option D: Non-equilibrium oscillation under irreversible load`
-        ],
-        correctAnswer: `Option A: Direct proportional scaling across all operating boundaries`,
-        correctOptionIndex: 0,
-        solution: `1. Neat labeled diagram illustrates input, processing, and output blocks.\n2. State the governing equation and derive each term.\n3. Validate boundary conditions as demonstrated in the lecture.`,
-        shortTrick: "Hamesha block diagram me control signals ko dashed line aur data signals ko solid line se draw karein."
-      }
-    ],
-    mindMapNodes: [
-      `${cleanTitle} -> 1. Core Foundations`,
-      `${cleanTitle} -> 2. Mathematical Laws`,
-      `${cleanTitle} -> 3. System Architecture`,
-      `${cleanTitle} -> 4. Solved Problems`,
-      `${cleanTitle} -> 5. Exam Traps & Tricks`
-    ],
-    shortcutsAndTricks: ['Always verify standard SI units before substituting numerical values into equations.'],
-    commonMistakes: ['Rushing through question statements and missing negative constraints or boundary conditions.']
   };
 }
 

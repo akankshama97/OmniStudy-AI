@@ -46,8 +46,14 @@ export const handleDoubtQuery = async (req, res) => {
     });
   } catch (error) {
     console.error('Error solving doubt:', error);
-    return res.status(500).json({
-      error: error.message || 'Failed to solve doubt. Please try again.'
+    const status = error.status === 401 || error.code === 'MISSING_API_KEY' || error.code === 'INVALID_API_KEY'
+      ? 401
+      : (error.status === 429 || /quota|rate limit/i.test(error.message || ''))
+      ? 429
+      : 500;
+    return res.status(status).json({
+      error: error.message || 'Failed to solve doubt. Please try again.',
+      code: error.code || 'CHAT_ERROR'
     });
   }
 };
@@ -103,8 +109,14 @@ export const handleTimestampTutorQuery = async (req, res) => {
     });
   } catch (error) {
     console.error('Error in timestamp tutor query:', error);
-    return res.status(500).json({
-      error: error.message || 'Failed to solve timestamp doubt. Please try again.'
+    const status = error.status === 401 || error.code === 'MISSING_API_KEY' || error.code === 'INVALID_API_KEY'
+      ? 401
+      : (error.status === 429 || /quota|rate limit/i.test(error.message || ''))
+      ? 429
+      : 500;
+    return res.status(status).json({
+      error: error.message || 'Failed to solve timestamp doubt. Please try again.',
+      code: error.code || 'TIMESTAMP_TUTOR_ERROR'
     });
   }
 };

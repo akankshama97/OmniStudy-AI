@@ -79,10 +79,17 @@ export default function DiagramRenderer({
       svg = svg.replace(/^```(?:xml|svg)?\s*/i, '').replace(/\s*```$/, '');
     }
 
-    // Ensure responsive viewBox and full width
-    svg = svg.replace(/width=["'][^"']+["']/i, 'width="100%"');
+    // Ensure responsive viewBox and proportional auto height
+    if (/width=["'][^"']+["']/i.test(svg)) {
+      svg = svg.replace(/width=["'][^"']+["']/i, 'width="100%"');
+    } else {
+      svg = svg.replace('<svg', '<svg width="100%"');
+    }
+    if (/height=["'][^"']+["']/i.test(svg)) {
+      svg = svg.replace(/height=["'][^"']+["']/i, 'height="auto"');
+    }
     if (!svg.includes('viewBox')) {
-      svg = svg.replace('<svg', '<svg viewBox="0 0 540 220"');
+      svg = svg.replace('<svg', '<svg viewBox="0 0 600 260"');
     }
 
     // Ink Palette for Student Copy:
@@ -172,12 +179,12 @@ export default function DiagramRenderer({
 
         {isMermaid && renderedMermaid && !svgRenderError ? (
           <div
-            className="w-full max-w-xl flex justify-center text-xs overflow-x-auto relative z-10"
+            className="w-full max-w-2xl flex justify-center text-xs overflow-x-auto relative z-10"
             dangerouslySetInnerHTML={{ __html: renderedMermaid }}
           />
         ) : hasRawSvg && !svgRenderError ? (
           <div
-            className="w-full max-w-xl flex justify-center text-xs overflow-x-auto relative z-10"
+            className="w-full max-w-2xl flex justify-center text-xs overflow-x-auto relative z-10"
             dangerouslySetInnerHTML={{ __html: adaptForNotebookPen(svg_or_mermaid) }}
           />
         ) : (

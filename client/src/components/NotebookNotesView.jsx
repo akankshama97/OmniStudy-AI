@@ -1006,15 +1006,19 @@ export default function NotebookNotesView({
 
               <!-- Topic Heading in Deep Black Pen with Blue Underline -->
               <h3 style="color: #0F172A; font-size: 17px; font-weight: 900; margin: 0 0 4px 0; line-height: 1.35; border-bottom: 2px solid #0F172A; padding-bottom: 4px;">
-                ${idx + 1}. ${formatNaturalMathHtml(c.heading || `Concept ${idx + 1}`)}
+                ${idx + 1}. ${formatNaturalMathHtml((c.heading || `Concept ${idx + 1}`).replace(/^\d+[\.\:\-\s]+/, ''))}
               </h3>
 
-              <!-- Subheading -->
-              ${c.subheading ? `
+              <!-- Question Statement (for Solved PYQ Paper) or Subheading -->
+              ${c.questionText ? `
+                <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 10px; margin: 8px 0; font-size: 12px; color: #1E3A8A; font-weight: 700;">
+                  📝 Question ${c.questionNumber ? `(${formatNaturalMathHtml(c.questionNumber)})` : ''} ${c.marks ? `[${formatNaturalMathHtml(c.marks)}]` : ''}: ${formatNaturalMathHtml(c.questionText)}
+                </div>
+              ` : (c.subheading ? `
                 <div style="font-size: 12px; color: #475569; font-style: italic; margin-bottom: 8px;">
                   ▶ ${formatNaturalMathHtml(c.subheading)}
                 </div>
-              ` : ''}
+              ` : '')}
 
               <!-- Definitions (Classic Black & Blue Pen: Clean Slate Box) -->
               ${c.definitions && c.definitions.length > 0 ? `
@@ -1466,8 +1470,10 @@ export default function NotebookNotesView({
         1123
       );
 
-      // Scale selection to keep canvas crisp and within browser limits
-      const scale = contentHeight > 25000 ? 1.0 : (contentHeight > 12000 ? 1.5 : 2);
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      const scale = isMobileViewport
+        ? (contentHeight > 10000 ? 1.0 : 1.5)
+        : (contentHeight > 25000 ? 1.0 : (contentHeight > 12000 ? 1.5 : 2));
 
       // 4. Record natural break boundaries from DOM elements (before destroying container)
       // This guarantees the PDF cuts ONLY at natural margins and NEVER cuts through text lines or boxes
@@ -2571,7 +2577,7 @@ export default function NotebookNotesView({
                             U{c.unitNumber}
                           </span>
                         )}
-                        <span><strong>{idx + 1}.</strong> <FormattedText text={c.heading} /></span>
+                        <span><strong>{idx + 1}.</strong> <FormattedText text={(c.heading || '').replace(/^\d+[\.\:\-\s]+/, '')} /></span>
                       </span>
                       <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 shrink-0">
                         {c.timestamp_start || '00:00'}
@@ -2584,6 +2590,14 @@ export default function NotebookNotesView({
 
             {/* Overview & Quick Highlights */}
             <div className="space-y-3 pt-2">
+              {activeNote.transcriptAvailable === false && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                  <span>
+                    <strong>Subtitles unavailable on this YouTube video:</strong> Notes were structured from the video title, chapters, and description. For exact line-by-line lecture notes, try a video with captions/CC enabled.
+                  </span>
+                </div>
+              )}
               <div className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 font-mono">
                 01. LECTURE OVERVIEW &amp; CONTEXT
               </div>
@@ -2777,7 +2791,14 @@ export default function NotebookNotesView({
                           </button>
                         </div>
 
-                        {concept.subheading && (
+                        {concept.questionText ? (
+                          <div className="mb-3 p-3 rounded-xl bg-indigo-500/5 border border-indigo-500/25 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 font-sans">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block mb-1">
+                              📝 Exam Question {concept.questionNumber ? `(${concept.questionNumber})` : ''} {concept.marks ? `• ${concept.marks}` : ''}
+                            </span>
+                            <FormattedText text={concept.questionText} />
+                          </div>
+                        ) : concept.subheading && (
                           <div className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-2 italic">
                             ▶ <FormattedText text={concept.subheading} />
                           </div>
@@ -3046,8 +3067,12 @@ export default function NotebookNotesView({
                       </h4>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-sans mb-2">
-                        <p><strong className="text-emerald-700 dark:text-emerald-400">Given:</strong> <FormattedText text={concept.solved_example.given} /></p>
-                        <p><strong className="text-emerald-700 dark:text-emerald-400">To Find:</strong> <FormattedText text={concept.solved_example.toFind} /></p>
+                        {concept.solved_example.given && (
+                          <p><strong className="text-emerald-700 dark:text-emerald-400">Given:</strong> <FormattedText text={concept.solved_example.given} /></p>
+                        )}
+                        {concept.solved_example.toFind && (
+                          <p><strong className="text-emerald-700 dark:text-emerald-400">To Find:</strong> <FormattedText text={concept.solved_example.toFind} /></p>
+                        )}
                       </div>
 
                       {concept.solved_example.formula && (
@@ -3057,11 +3082,21 @@ export default function NotebookNotesView({
                       )}
 
                       <div className="text-xs text-slate-700 dark:text-slate-300 font-sans whitespace-pre-wrap leading-relaxed my-2 bg-slate-100/60 dark:bg-slate-900/60 p-2.5 rounded-lg">
-                        <FormattedText text={concept.solved_example.solution} />
+                        {concept.solved_example.solution ? (
+                          <FormattedText text={concept.solved_example.solution} />
+                        ) : Array.isArray(concept.solved_example.steps) && concept.solved_example.steps.length > 0 ? (
+                          <ol className="list-decimal pl-4 space-y-1">
+                            {concept.solved_example.steps.map((st, sIdx) => (
+                              <li key={sIdx}><FormattedText text={st} /></li>
+                            ))}
+                          </ol>
+                        ) : null}
                       </div>
 
-                      <div className="flex items-center justify-between text-xs font-bold text-[#15803D] dark:text-[#86EFAC] pt-1">
-                        <span>Answer: <FormattedText text={concept.solved_example.answer} /></span>
+                      <div className="flex items-center justify-between text-xs font-bold text-[#15803D] dark:text-[#86EFAC] pt-1 flex-wrap gap-2">
+                        {(concept.solved_example.answer || concept.solved_example.finalAnswer) && (
+                          <span>Answer: <FormattedText text={concept.solved_example.answer || concept.solved_example.finalAnswer} /></span>
+                        )}
                         {concept.solved_example.short_trick && (
                           <span className="text-[11px] font-mono text-orange-600 dark:text-orange-400 font-semibold">
                             ⚡ Shortcut: <FormattedText text={concept.solved_example.short_trick} />
