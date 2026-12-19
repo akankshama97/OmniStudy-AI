@@ -13,17 +13,18 @@ const __dirname = path.dirname(__filename);
 const ipv4HttpsAgent = new https.Agent({ family: 4, keepAlive: true });
 
 const PRO_MODELS = [
-  'gemini-2.5-flash',
   'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-pro-latest',
+  'gemini-flash-lite-latest',
   'gemini-2.0-flash',
+  'gemini-pro-latest',
+  'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-flash-lite-latest'
+  'gemini-2.5-pro'
 ];
 
 let cachedWorkingModel = null;
 const modelDiscoveryCache = new Map();
+const deadModelsSet = new Set();
 
 function loadEnvIfNeeded() {
   if (!process.env.GEMINI_API_KEY) {
@@ -97,10 +98,11 @@ async function discoverSupportedModels(apiKey) {
 export async function executeGeminiPrompt(prompt, imagePart = null, isJson = true, options = {}) {
   const apiKey = getApiKey();
   const discovered = await discoverSupportedModels(apiKey);
-  const baseQueue = discovered.length ? discovered : PRO_MODELS;
-  const queue = cachedWorkingModel
-    ? [cachedWorkingModel, ...baseQueue.filter(m => m !== cachedWorkingModel)]
-    : baseQueue;
+  const baseQueue = (discovered.length ? discovered : PRO_MODELS).filter(m => !deadModelsSet.has(m));
+  const rawQueue = baseQueue.length ? baseQueue : PRO_MODELS;
+  const queue = cachedWorkingModel && !deadModelsSet.has(cachedWorkingModel)
+    ? [cachedWorkingModel, ...rawQueue.filter(m => m !== cachedWorkingModel)]
+    : rawQueue;
 
   const temperature = typeof options.temperature === 'number' ? options.temperature : 0.35;
   const requestedMaxTokens = typeof options.maxOutputTokens === 'number' ? options.maxOutputTokens : 24576;
@@ -175,7 +177,9 @@ export async function executeGeminiPrompt(prompt, imagePart = null, isJson = tru
       }
 
       if ([404, 429, 503, 500, 400].includes(status) || /quota|not found|exceeded|recitation|demand|fetch failed|temporary|network|unavailable|timeout|ECONNRESET|ETIMEDOUT|Empty response/i.test(apiMsg)) {
-        if (status === 429 || /quota|exceeded/i.test(apiMsg)) {
+        if (status === 404 || /not found|no longer available/i.test(apiMsg)) {
+          deadModelsSet.add(modelName);
+        } else if (status === 429 || /quota|exceeded/i.test(apiMsg)) {
           console.log(`[OmniStudy AI] Rate limit (429) on ${modelName}. Waiting 1.8s before rotating model...`);
           await new Promise(r => setTimeout(r, 1800));
         }
