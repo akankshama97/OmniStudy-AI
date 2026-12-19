@@ -30,20 +30,122 @@ api.interceptors.response.use(
   }
 );
 
-export const checkBackendHealth = async () => {
-  const response = await api.get('/health', { timeout: 45000 });
-  return response.data;
+const isTransientNetworkError = (error) => {
+  const status = error?.response?.status;
+  return (
+    !error?.response ||
+    error?.code === 'ERR_NETWORK' ||
+    error?.code === 'ECONNABORTED' ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  );
 };
 
-export const processYouTubeVideo = async (videoUrl, language = 'Hinglish', selectedExam = 'Auto-detect', maxMinutes = null, forceRefresh = false) => {
-  const response = await api.post('/youtube/process', {
+let activeWakePromise = null;
+
+export const checkBackendHealth = async () => {
+  if (!activeWakePromise) {
+    activeWakePromise = api
+      .get('/health', { timeout: 80000 })
+      .then((res) => res.data)
+      .finally(() => {
+        activeWakePromise = null;
+      });
+  }
+  return activeWakePromise;
+};
+
+const wakeBackendAndRun = async (requestFn) => {
+  try {
+    return await requestFn();
+  } catch (error) {
+    if (!isTransientNetworkError(error)) {
+      throw error;
+    }
+    try {
+      await checkBackendHealth();
+    } catch {
+      // Retry request once even if health ping timed out near cold-start completion
+    }
+    return await requestFn();
+  }
+};
+
+const pollBackgroundJob = async (jobStatusPath, onStatus, maxWaitMs = 420000) => {
+  const startedAt = Date.now();
+  let transientErrors = 0;
+
+  while (Date.now() - startedAt < maxWaitMs) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      const response = await api.get(jobStatusPath, { timeout: 30000 });
+      transientErrors = 0;
+      const job = response.data;
+      if (job?.step && typeof onStatus === 'function') {
+        onStatus(job.step, job);
+      }
+      if (job?.status === 'done') {
+        return job;
+      }
+      if (job?.status === 'error') {
+        throw new Error(job.error || 'Background job failed.');
+      }
+    } catch (err) {
+      if (err?.response?.status === 404) {
+        throw new Error('Processing session expired while server restarted. Please try again.');
+      }
+      if (isTransientNetworkError(err) && transientErrors < 5) {
+        transientErrors += 1;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new Error('Processing timed out after 7 minutes. Please try again.');
+};
+
+export const processYouTubeVideo = async (
+  videoUrl,
+  language = 'Hinglish',
+  selectedExam = 'Auto-detect',
+  maxMinutes = null,
+  forceRefresh = false,
+  onStatus = null
+) => {
+  const payload = {
     videoUrl,
     language,
     selectedExam,
     maxMinutes,
-    forceRefresh
-  });
-  return response.data;
+    forceRefresh,
+  };
+
+  try {
+    const startResponse = await wakeBackendAndRun(() =>
+      api.post('/youtube/start-job', payload, { timeout: 85000 })
+    );
+    const data = startResponse.data;
+    if (data?.status === 'done' && data?.note) {
+      return data;
+    }
+    if (data?.jobId) {
+      if (data.step && typeof onStatus === 'function') {
+        onStatus(data.step, data);
+      }
+      return await pollBackgroundJob(`/youtube/job/${data.jobId}`, onStatus);
+    }
+    return data;
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      const fallbackResponse = await wakeBackendAndRun(() =>
+        api.post('/youtube/process', payload)
+      );
+      return fallbackResponse.data;
+    }
+    throw err;
+  }
 };
 
 export const fetchSavedNotes = async () => {
@@ -124,16 +226,41 @@ export const solvePYQPdfApi = async ({
   fileMimeType = 'application/pdf',
   fileName = 'PYQ_Paper.pdf',
   examOrUniversity = '',
-  language = 'auto'
+  language = 'auto',
+  onStatus = null
 }) => {
-  const response = await api.post('/pyq/solve-pdf', {
+  const payload = {
     fileBase64,
     fileMimeType,
     fileName,
     examOrUniversity,
     language
-  });
-  return response.data;
+  };
+
+  try {
+    const startResponse = await wakeBackendAndRun(() =>
+      api.post('/pyq/start-pdf-job', payload, { timeout: 85000 })
+    );
+    const data = startResponse.data;
+    if (data?.status === 'done' && data?.solvedPaper) {
+      return data;
+    }
+    if (data?.jobId) {
+      if (data.step && typeof onStatus === 'function') {
+        onStatus(data.step, data);
+      }
+      return await pollBackgroundJob(`/pyq/job/${data.jobId}`, onStatus);
+    }
+    return data;
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      const fallbackResponse = await wakeBackendAndRun(() =>
+        api.post('/pyq/solve-pdf', payload)
+      );
+      return fallbackResponse.data;
+    }
+    throw err;
+  }
 };
 
 export const translateNoteApi = async (note, targetLanguage = 'Hindi') => {

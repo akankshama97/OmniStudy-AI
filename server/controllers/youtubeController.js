@@ -1,6 +1,7 @@
 import { extractVideoId, extractPlaylistId, fetchPlaylistDetails, getVideoDetails, getTranscript } from '../services/transcriptService.js';
 import { generateNotesFromTranscript, translateNoteContent, generateFallbackDiagram, generatePlaylistEBookContent } from '../services/geminiService.js';
 import { isMongoConnected } from '../config/db.js';
+import { startBackgroundJob, getBackgroundJob } from '../services/jobStore.js';
 import Note from '../models/Note.js';
 
 // Memory fallback store if MongoDB is not connected
@@ -36,170 +37,189 @@ function isHighQualityCachedNote(noteObj, minRequiredConcepts) {
   return (totalPts / noteObj.keyConcepts.length) >= 4;
 }
 
-export const processVideo = async (req, res) => {
-  let videoId = null;
-  let videoTitle = 'YouTube Lecture';
-  let videoDetails = {};
-  let language = 'Hinglish';
-  let selectedExam = 'Auto-detect';
+async function runVideoProcessingPipeline(
+  { videoUrl, language = 'Hinglish', selectedExam = 'Auto-detect', forceRefresh = false, isPlaylist = false },
+  onProgress = null
+) {
+  if (!videoUrl) {
+    const err = new Error('YouTube Video or Playlist URL is required.');
+    err.status = 400;
+    throw err;
+  }
 
-  try {
-    const { videoUrl, language: reqLang = 'Hinglish', selectedExam: reqExam = 'Auto-detect', maxMinutes, forceRefresh = false, isPlaylist = false } = req.body;
-    language = reqLang;
-    selectedExam = reqExam;
+  const playlistId = extractPlaylistId(videoUrl);
+  const videoId = extractVideoId(videoUrl);
 
-    if (!videoUrl) {
-      return res.status(400).json({ error: 'YouTube Video or Playlist URL is required.' });
-    }
+  if (playlistId && (!videoId || isPlaylist || videoUrl.includes('/playlist'))) {
+    if (onProgress) onProgress('Compiling full playlist E-Book notes...');
+    console.log(`[OmniStudy AI] 📑 Detected YouTube Playlist: ${playlistId} | Subject E-Book Mode | Exam: ${selectedExam} | Language: ${language}`);
+    const ebookNote = await processPlaylistIntoEBook(playlistId, videoUrl, selectedExam, language);
+    return { success: true, isPlaylist: true, note: ebookNote };
+  }
 
-    // ── Check if this is a YouTube Playlist / Full Subject E-Book Request ──
-    const playlistId = extractPlaylistId(videoUrl);
-    videoId = extractVideoId(videoUrl);
+  if (!videoId) {
+    const err = new Error('Invalid YouTube Video or Playlist URL format. Please provide a valid YouTube link.');
+    err.status = 400;
+    throw err;
+  }
 
-    if (playlistId && (!videoId || isPlaylist || videoUrl.includes('/playlist') || req.query.playlist === 'true')) {
-      console.log(`[OmniStudy AI] 📑 Detected YouTube Playlist: ${playlistId} | Subject E-Book Mode | Exam: ${selectedExam} | Language: ${language}`);
-      const ebookNote = await processPlaylistIntoEBook(playlistId, videoUrl, selectedExam, language);
-      return res.json({ success: true, isPlaylist: true, note: ebookNote });
-    }
+  console.log(`[OmniStudy AI] Processing Video ID: ${videoId} | Exam: ${selectedExam} | Language: ${language} | Force: ${forceRefresh}`);
+  const cacheKey = `${videoId}_${language}_${selectedExam}`;
 
-    if (!videoId) {
-      return res.status(400).json({ error: 'Invalid YouTube Video or Playlist URL format. Please provide a valid YouTube link.' });
-    }
+  if (onProgress) onProgress('Fetching lecture metadata & chapters...');
+  const videoDetails = await getVideoDetails(videoId);
 
-    console.log(`[OmniStudy AI] Processing Video ID: ${videoId} | Exam: ${selectedExam} | Language: ${language} | Force: ${forceRefresh}`);
-    const cacheKey = `${videoId}_${language}_${selectedExam}`;
+  if (videoDetails.isPrivate) {
+    const err = new Error('This YouTube video is private. Please provide a public or unlisted lecture link.');
+    err.status = 400;
+    throw err;
+  }
 
-    // Step 1: Fetch Video metadata & accessibility first to know exact duration for full lecture coverage
-    videoDetails = await getVideoDetails(videoId);
+  if (videoDetails.isAgeRestricted) {
+    const err = new Error('This YouTube video is age-restricted and cannot be processed directly.');
+    err.status = 400;
+    throw err;
+  }
 
-    if (videoDetails.isPrivate) {
-      return res.status(400).json({
-        error: 'This YouTube video is private. Please provide a public or unlisted lecture link.'
-      });
-    }
+  let videoTitle = videoDetails?.title || 'YouTube Lecture';
+  const durationSec = videoDetails?.durationSec || 0;
+  const minRequiredConcepts = durationSec >= 5400 ? 12 : durationSec >= 2700 ? 9 : 6;
 
-    if (videoDetails.isAgeRestricted) {
-      return res.status(400).json({
-        error: 'This YouTube video is age-restricted and cannot be processed directly.'
-      });
-    }
-
-    videoTitle = videoDetails?.title || 'YouTube Lecture';
-    const durationSec = videoDetails?.durationSec || 0;
-    // For long lectures (e.g. 1-2 hours), require proportional concept count to guarantee full chronological coverage
-    const minRequiredConcepts = durationSec >= 5400 ? 12 : durationSec >= 2700 ? 9 : 6;
-
-    // Step 2: Check cache in DB or memory (only serve cache if v2 comprehensive note covers the full lecture)
-    if (!forceRefresh && req.query.force !== 'true') {
-      if (isMongoConnected()) {
-        try {
-          const existingNote = await Note.findOne({ videoId, language, noteVersion: 2 }).sort({ createdAt: -1 });
-          if (isHighQualityCachedNote(existingNote, minRequiredConcepts)) {
-            console.log(`[OmniStudy AI] Serving verified v2 cached note for ${cacheKey} (${existingNote.keyConcepts.length} concepts covering ${Math.round(durationSec / 60)} mins)`);
-            return res.json({ success: true, cached: true, note: existingNote });
-          }
-        } catch (dbErr) {
-          console.warn('[OmniStudy AI] DB cache read skipped:', dbErr.message);
-        }
-      }
-      if (memoryNotesStore.has(cacheKey)) {
-        const mNote = memoryNotesStore.get(cacheKey);
-        if (isHighQualityCachedNote(mNote, minRequiredConcepts)) {
-          return res.json({ success: true, cached: true, note: mNote });
-        }
-      }
-    }
-
-    // Step 3: Fetch Transcripts and Chunks (Covering 100% of the video duration)
-    const transcriptResult = await getTranscript(videoId, videoDetails);
-
-    if (transcriptResult.chunks && transcriptResult.chunks.length > 0) {
-      console.log(`[OmniStudy AI] Full lecture loaded: ${transcriptResult.chunks.length} segments (${transcriptResult.hasTranscript ? `${transcriptResult.wordCount} words` : 'no subtitles'}) from ${transcriptResult.chunks[0].startTime} to ${transcriptResult.chunks[transcriptResult.chunks.length - 1].endTime}.`);
-    }
-
-    // Step 4: Generate Notes with Gemini
-    let aiNotes;
-    try {
-      aiNotes = await generateNotesFromTranscript(
-        transcriptResult,
-        videoTitle,
-        language,
-        selectedExam,
-        transcriptResult.hasTranscript,
-        videoDetails
-      );
-    } catch (generateErr) {
-      console.error(`[OmniStudy AI] Notes generation failed:`, generateErr.message);
-      if (PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId]) {
-        aiNotes = PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId];
-        videoTitle = aiNotes.title || videoTitle;
-      } else {
-        const status = generateErr.status === 401 || generateErr.code === 'MISSING_API_KEY' || generateErr.code === 'INVALID_API_KEY'
-          ? 401
-          : (generateErr.status === 429 || /quota|rate limit/i.test(generateErr.message))
-          ? 429
-          : 500;
-        const code = generateErr.code || (status === 429 ? 'RATE_LIMIT' : 'GENERATION_FAILED');
-        let userMsg = generateErr.message || 'Failed to generate lecture notes.';
-        if (status === 429) {
-          userMsg = 'AI rate limit reached. Please wait 30 seconds and try again.';
-        }
-        return res.status(status).json({ error: userMsg, code });
-      }
-    }
-
-    const fullNoteData = {
-      noteVersion: 2,
-      videoId,
-      videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
-      title: aiNotes.title || videoTitle,
-      chapter: aiNotes.chapter,
-      subject: aiNotes.subject,
-      targetExam: aiNotes.targetExam || selectedExam,
-      teachingStyle: aiNotes.teachingStyle,
-      channelTitle: videoDetails.author || 'Educator',
-      language,
-      estReadTime: aiNotes.estReadTime,
-      overview: aiNotes.overview,
-      cueColumn: aiNotes.cueColumn,
-      quickSummary: aiNotes.quickSummary,
-      keyConcepts: aiNotes.keyConcepts,
-      formulas: aiNotes.formulas,
-      importantPYQs: aiNotes.importantPYQs,
-      practiceMCQs: aiNotes.practiceMCQs || [],
-      mindMapNodes: aiNotes.mindMapNodes,
-      shortcutsAndTricks: aiNotes.shortcutsAndTricks,
-      commonMistakes: aiNotes.commonMistakes,
-      transcriptAvailable: aiNotes.transcriptAvailable !== false,
-      createdAt: new Date()
-    };
-
-    // Save note to database (if connected) and memory store
-    let savedNote = fullNoteData;
-    memoryNotesStore.set(cacheKey, fullNoteData);
+  if (!forceRefresh) {
     if (isMongoConnected()) {
       try {
-        savedNote = await Note.create(fullNoteData);
-      } catch (dbSaveErr) {
-        console.warn('[OmniStudy AI] DB save skipped, stored in memory:', dbSaveErr.message);
+        const existingNote = await Note.findOne({ videoId, language, noteVersion: 2 }).sort({ createdAt: -1 });
+        if (isHighQualityCachedNote(existingNote, minRequiredConcepts)) {
+          console.log(`[OmniStudy AI] Serving verified v2 cached note for ${cacheKey} (${existingNote.keyConcepts.length} concepts covering ${Math.round(durationSec / 60)} mins)`);
+          return { success: true, cached: true, note: existingNote };
+        }
+      } catch (dbErr) {
+        console.warn('[OmniStudy AI] DB cache read skipped:', dbErr.message);
       }
     }
+    if (memoryNotesStore.has(cacheKey)) {
+      const mNote = memoryNotesStore.get(cacheKey);
+      if (isHighQualityCachedNote(mNote, minRequiredConcepts)) {
+        return { success: true, cached: true, note: mNote };
+      }
+    }
+  }
 
-    return res.json({
-      success: true,
-      note: savedNote
+  if (onProgress) onProgress('Extracting full lecture transcript...');
+  const transcriptResult = await getTranscript(videoId, videoDetails);
+
+  if (transcriptResult.chunks && transcriptResult.chunks.length > 0) {
+    console.log(`[OmniStudy AI] Full lecture loaded: ${transcriptResult.chunks.length} segments (${transcriptResult.hasTranscript ? `${transcriptResult.wordCount} words` : 'no subtitles'}) from ${transcriptResult.chunks[0].startTime} to ${transcriptResult.chunks[transcriptResult.chunks.length - 1].endTime}.`);
+  }
+
+  let aiNotes;
+  try {
+    if (onProgress) onProgress('Mapping lecture blueprint & synthesizing notes...');
+    aiNotes = await generateNotesFromTranscript(
+      transcriptResult,
+      videoTitle,
+      language,
+      selectedExam,
+      transcriptResult.hasTranscript,
+      videoDetails,
+      onProgress
+    );
+  } catch (generateErr) {
+    console.error(`[OmniStudy AI] Notes generation failed:`, generateErr.message);
+    if (PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId]) {
+      aiNotes = PRESET_SAMPLE_DATA[cacheKey] || PRESET_SAMPLE_DATA[videoId];
+      videoTitle = aiNotes.title || videoTitle;
+    } else {
+      throw generateErr;
+    }
+  }
+
+  const fullNoteData = {
+    noteVersion: 2,
+    videoId,
+    videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    title: aiNotes.title || videoTitle,
+    chapter: aiNotes.chapter,
+    subject: aiNotes.subject,
+    targetExam: aiNotes.targetExam || selectedExam,
+    teachingStyle: aiNotes.teachingStyle,
+    channelTitle: videoDetails.author || 'Educator',
+    language,
+    estReadTime: aiNotes.estReadTime,
+    overview: aiNotes.overview,
+    cueColumn: aiNotes.cueColumn,
+    quickSummary: aiNotes.quickSummary,
+    keyConcepts: aiNotes.keyConcepts,
+    formulas: aiNotes.formulas,
+    importantPYQs: aiNotes.importantPYQs,
+    practiceMCQs: aiNotes.practiceMCQs || [],
+    mindMapNodes: aiNotes.mindMapNodes,
+    shortcutsAndTricks: aiNotes.shortcutsAndTricks,
+    commonMistakes: aiNotes.commonMistakes,
+    transcriptAvailable: aiNotes.transcriptAvailable !== false,
+    createdAt: new Date()
+  };
+
+  memoryNotesStore.set(cacheKey, fullNoteData);
+  const savedNote = await persistNoteToStore(fullNoteData);
+  return { success: true, note: savedNote };
+}
+
+export const startVideoJob = (req, res) => {
+  const { videoUrl, language = 'Hinglish', selectedExam = 'Auto-detect', forceRefresh = false, isPlaylist = false } = req.body || {};
+  if (!videoUrl) {
+    return res.status(400).json({ error: 'YouTube Video or Playlist URL is required.' });
+  }
+  const job = startBackgroundJob('yt', (onProgress) =>
+    runVideoProcessingPipeline(
+      {
+        videoUrl,
+        language,
+        selectedExam,
+        forceRefresh: Boolean(forceRefresh || req.query.force === 'true'),
+        isPlaylist: Boolean(isPlaylist || req.query.playlist === 'true')
+      },
+      onProgress
+    )
+  );
+  return res.json({ success: true, jobId: job.id, status: job.status, step: job.step });
+};
+
+export const getVideoJobStatus = (req, res) => {
+  const job = getBackgroundJob(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Job expired or not found.', code: 'JOB_NOT_FOUND' });
+  }
+  if (job.status === 'done') {
+    return res.json({ success: true, status: 'done', step: job.step, ...job.result });
+  }
+  if (job.status === 'error') {
+    return res.status(job.httpStatus || 500).json({ success: false, status: 'error', error: job.error, code: job.code });
+  }
+  return res.json({ success: true, status: 'running', step: job.step });
+};
+
+export const processVideo = async (req, res) => {
+  try {
+    const { videoUrl, language = 'Hinglish', selectedExam = 'Auto-detect', forceRefresh = false, isPlaylist = false } = req.body || {};
+    const result = await runVideoProcessingPipeline({
+      videoUrl,
+      language,
+      selectedExam,
+      forceRefresh: Boolean(forceRefresh || req.query.force === 'true'),
+      isPlaylist: Boolean(isPlaylist || req.query.playlist === 'true')
     });
-
+    return res.json(result);
   } catch (error) {
     console.error('Error processing YouTube video:', error);
     const status = error.status === 401 || error.code === 'MISSING_API_KEY' || error.code === 'INVALID_API_KEY'
       ? 401
-      : (error.status === 429 || /quota|429/i.test(error.message || ''))
+      : (error.status === 429 || /quota|rate limit|429/i.test(error.message || ''))
       ? 429
-      : 500;
+      : (error.status === 400 ? 400 : 500);
     let userMsg = error.message || 'Failed to process YouTube video. Please try again.';
     if (status === 429) {
-      userMsg = 'AI rate limit exceeded. Please wait a moment and try again.';
+      userMsg = 'AI rate limit reached. Please wait 30 seconds and try again.';
     }
     return res.status(status).json({ error: userMsg, code: error.code || 'PROCESS_ERROR' });
   }

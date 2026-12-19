@@ -1,5 +1,6 @@
 import { searchExamPYQs, solvePYQPaperFromFile } from '../services/geminiService.js';
 import { persistNoteToStore } from './youtubeController.js';
+import { startBackgroundJob, getBackgroundJob } from '../services/jobStore.js';
 
 function normalizeUploadedMime(rawMime = '', fileName = '', base64Str = '') {
   const clean = String(rawMime || '').split(';')[0].trim().toLowerCase();
@@ -54,55 +55,81 @@ export const handlePYQSearch = async (req, res) => {
   }
 };
 
+async function runPdfSolvingPipeline({
+  fileBase64,
+  fileMimeType = 'application/pdf',
+  fileName = 'PYQ_Paper.pdf',
+  examOrUniversity = '',
+  language = 'auto'
+}) {
+  if (!fileBase64) {
+    const err = new Error('Please upload a PYQ question paper PDF or image.');
+    err.status = 400;
+    throw err;
+  }
+
+  const normalizedMime = normalizeUploadedMime(fileMimeType, fileName, fileBase64);
+  const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+  if (!allowed.includes(normalizedMime)) {
+    const err = new Error('Unsupported file format. Please upload a PDF, PNG, JPG, or WebP file.');
+    err.status = 400;
+    throw err;
+  }
+
+  const solvedNote = await solvePYQPaperFromFile({
+    fileBase64,
+    fileMimeType: normalizedMime,
+    fileName,
+    examOrUniversity,
+    language
+  });
+
+  const noteRecord = {
+    ...solvedNote,
+    noteVersion: 2,
+    videoId: `pdf_${Date.now()}`,
+    videoUrl: '',
+    channelTitle: solvedNote.sourceFileName || fileName,
+    createdAt: new Date()
+  };
+  const savedNote = await persistNoteToStore(noteRecord);
+  return { success: true, note: savedNote };
+}
+
+export const startPdfJob = (req, res) => {
+  const body = req.body || {};
+  if (!body.fileBase64) {
+    return res.status(400).json({ error: 'Please upload a PDF or image first.' });
+  }
+  const job = startBackgroundJob('pdf', () => runPdfSolvingPipeline(body));
+  return res.json({ success: true, jobId: job.id, status: job.status, step: job.step });
+};
+
+export const getPdfJobStatus = (req, res) => {
+  const job = getBackgroundJob(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'PDF job expired or not found.', code: 'JOB_NOT_FOUND' });
+  }
+  if (job.status === 'done') {
+    return res.json({ success: true, status: 'done', step: job.step, ...job.result });
+  }
+  if (job.status === 'error') {
+    return res.status(job.httpStatus || 500).json({ success: false, status: 'error', error: job.error, code: job.code });
+  }
+  return res.json({ success: true, status: 'running', step: job.step });
+};
+
 export const handlePYQPaperUpload = async (req, res) => {
   try {
-    const {
-      fileBase64,
-      fileMimeType = 'application/pdf',
-      fileName = 'PYQ_Paper.pdf',
-      examOrUniversity = '',
-      language = 'auto'
-    } = req.body;
-
-    if (!fileBase64) {
-      return res.status(400).json({ error: 'Please upload a PYQ question paper PDF or image.' });
-    }
-
-    const normalizedMime = normalizeUploadedMime(fileMimeType, fileName, fileBase64);
-    const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
-    if (!allowed.includes(normalizedMime)) {
-      return res.status(400).json({ error: 'Unsupported file format. Please upload a PDF, PNG, JPG, or WebP file.' });
-    }
-
-    const solvedNote = await solvePYQPaperFromFile({
-      fileBase64,
-      fileMimeType: normalizedMime,
-      fileName,
-      examOrUniversity,
-      language
-    });
-
-    const noteRecord = {
-      ...solvedNote,
-      noteVersion: 2,
-      videoId: `pdf_${Date.now()}`,
-      videoUrl: '',
-      channelTitle: solvedNote.sourceFileName || fileName,
-      createdAt: new Date()
-    };
-    const savedNote = await persistNoteToStore(noteRecord);
-
-    return res.json({
-      success: true,
-      note: savedNote
-    });
+    const result = await runPdfSolvingPipeline(req.body || {});
+    return res.json(result);
   } catch (error) {
     console.error('Error solving PYQ PDF paper:', error);
     const status = error.status === 401 || error.code === 'MISSING_API_KEY' || error.code === 'INVALID_API_KEY'
       ? 401
       : (error.status === 429 || /quota|rate limit/i.test(error.message || ''))
       ? 429
-      : 500;
+      : (error.status === 400 ? 400 : 500);
     return res.status(status).json({
       error: error.message || 'Failed to solve the uploaded PYQ paper. Please try again.',
       code: error.code || 'PYQ_PDF_ERROR'

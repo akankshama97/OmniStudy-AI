@@ -13,13 +13,9 @@ const __dirname = path.dirname(__filename);
 const ipv4HttpsAgent = new https.Agent({ family: 4, keepAlive: true });
 
 const PRO_MODELS = [
-  'gemini-flash-latest',
   'gemini-flash-lite-latest',
-  'gemini-2.0-flash',
-  'gemini-pro-latest',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-pro'
+  'gemini-flash-latest',
+  'gemini-pro-latest'
 ];
 
 let cachedWorkingModel = null;
@@ -42,22 +38,35 @@ function isPlaceholderKey(key) {
 }
 
 /**
- * Reads GEMINI_API_KEY from server environment (.env.local / .env)
+ * Reads GEMINI_API_KEY (plus optional GEMINI_API_KEY_2 / comma-separated keys) from server env
  */
-export function getApiKey() {
+export function getApiKeys() {
   loadEnvIfNeeded();
-  const key = process.env.GEMINI_API_KEY;
-  if (isPlaceholderKey(key)) {
+  const rawList = [
+    ...(String(process.env.GEMINI_API_KEY || '').split(',')),
+    process.env.GEMINI_API_KEY_2 || '',
+    process.env.GEMINI_API_KEY_3 || ''
+  ]
+    .map(k => k.trim())
+    .filter(k => !isPlaceholderKey(k));
+
+  const unique = Array.from(new Set(rawList));
+  if (unique.length === 0) {
     const err = new Error('Server Gemini API key is not configured in server/.env.local.');
     err.code = 'MISSING_API_KEY';
     err.status = 500;
     throw err;
   }
-  return key.trim();
+  return unique;
+}
+
+export function getApiKey() {
+  return getApiKeys()[0];
 }
 
 /**
- * Discover available models for this API key (cached for 10 mins per key)
+ * Discover available models for this API key (cached for 10 mins per key),
+ * automatically prioritizing evergreen -latest aliases and newest Gemini 3+ Flash models.
  */
 async function discoverSupportedModels(apiKey) {
   const cacheId = apiKey.slice(0, 12);
@@ -74,16 +83,26 @@ async function discoverSupportedModels(apiKey) {
     const valid = (res.data?.models || [])
       .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
       .map(m => m.name.replace(/^models\//, ''))
-      .filter(n => /^gemini-(flash|pro|[0-9])/i.test(n) && !/banana|lyria|deep-research|robotics|image|tts|embedding|computer-use|antigravity|argon|live|aqa|gemma/i.test(n));
+      .filter(n => /^gemini-(flash|pro|[0-9])/i.test(n) && !/banana|lyria|deep-research|robotics|image|tts|embedding|computer-use|antigravity|argon|live|aqa|gemma|exp/i.test(n));
 
-    const ordered = [
-      ...PRO_MODELS.filter(m => valid.includes(m)),
-      ...valid.filter(m => !PRO_MODELS.includes(m))
-    ];
+    const scoreModel = (name) => {
+      if (name === 'gemini-flash-lite-latest') return 1000;
+      if (/^gemini-3.*flash-lite/i.test(name)) return 950;
+      if (/^gemini-3.*flash/i.test(name)) return 900;
+      if (name === 'gemini-flash-latest') return 850;
+      if (/flash-lite/i.test(name)) return 700;
+      if (/flash/i.test(name)) return 600;
+      if (name === 'gemini-pro-latest') return 400;
+      return 300;
+    };
 
-    const finalList = ordered.length ? ordered : PRO_MODELS;
+    const sorted = [...new Set([...valid, ...PRO_MODELS])]
+      .filter(m => !deadModelsSet.has(m))
+      .sort((a, b) => scoreModel(b) - scoreModel(a));
+
+    const finalList = sorted.length ? sorted : PRO_MODELS;
     modelDiscoveryCache.set(cacheId, { models: finalList, ts: Date.now() });
-    console.log(`[OmniStudy AI] Prioritizing Gemini models:`, finalList.slice(0, 4));
+    console.log(`[OmniStudy AI] Prioritizing Gemini models:`, finalList.slice(0, 5));
     return finalList;
   } catch (err) {
     console.warn('[OmniStudy AI] Model discovery warning:', err.message);
@@ -92,100 +111,110 @@ async function discoverSupportedModels(apiKey) {
 }
 
 /**
- * Executes a Gemini prompt over IPv4-enforced axios REST API so it works reliably
- * across all laptops, OSes, and ISPs (eliminating Node undici/fetch IPv6 failures).
+ * Executes a Gemini prompt over IPv4-enforced axios REST API with automatic
+ * model rotation, 404 blacklisting, transient 429/503 retry, and multi-key failover.
  */
 export async function executeGeminiPrompt(prompt, imagePart = null, isJson = true, options = {}) {
-  const apiKey = getApiKey();
-  const discovered = await discoverSupportedModels(apiKey);
-  const baseQueue = (discovered.length ? discovered : PRO_MODELS).filter(m => !deadModelsSet.has(m));
-  const rawQueue = baseQueue.length ? baseQueue : PRO_MODELS;
-  const queue = cachedWorkingModel && !deadModelsSet.has(cachedWorkingModel)
-    ? [cachedWorkingModel, ...rawQueue.filter(m => m !== cachedWorkingModel)]
-    : rawQueue;
-
+  const apiKeys = getApiKeys();
   const temperature = typeof options.temperature === 'number' ? options.temperature : 0.35;
   const requestedMaxTokens = typeof options.maxOutputTokens === 'number' ? options.maxOutputTokens : 24576;
 
   let lastError = null;
+  const maxPasses = 2;
 
-  for (const modelName of queue) {
-    try {
-      console.log(`[OmniStudy AI] Calling Gemini model: ${modelName}...`);
-      const parts = [{ text: String(prompt) }];
-      if (imagePart) {
-        if (imagePart.fileData) {
-          parts.push({ fileData: imagePart.fileData });
-        } else if (imagePart.inlineData) {
-          parts.push({ inlineData: imagePart.inlineData });
+  for (let pass = 0; pass < maxPasses; pass++) {
+    for (const apiKey of apiKeys) {
+      const discovered = await discoverSupportedModels(apiKey);
+      const baseQueue = (discovered.length ? discovered : PRO_MODELS).filter(m => !deadModelsSet.has(m));
+      const rawQueue = baseQueue.length ? baseQueue : PRO_MODELS;
+      const queue = cachedWorkingModel && !deadModelsSet.has(cachedWorkingModel)
+        ? [cachedWorkingModel, ...rawQueue.filter(m => m !== cachedWorkingModel)]
+        : rawQueue;
+
+      for (const modelName of queue) {
+        try {
+          console.log(`[OmniStudy AI] Calling Gemini model: ${modelName}...`);
+          const parts = [{ text: String(prompt) }];
+          if (imagePart) {
+            if (imagePart.fileData) {
+              parts.push({ fileData: imagePart.fileData });
+            } else if (imagePart.inlineData) {
+              parts.push({ inlineData: imagePart.inlineData });
+            }
+          }
+
+          const maxTokens = /2\.5|3\.|4\.|pro-latest|flash-latest|flash-lite-latest/i.test(modelName)
+            ? Math.min(65536, requestedMaxTokens)
+            : Math.min(8192, requestedMaxTokens);
+
+          const payload = {
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature,
+              topP: 0.9,
+              maxOutputTokens: maxTokens,
+              ...(isJson ? { responseMimeType: 'application/json' } : {})
+            }
+          };
+
+          const res = await axios.post(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            payload,
+            {
+              httpsAgent: ipv4HttpsAgent,
+              timeout: options.timeout || 120000,
+              headers: { 'Content-Type': 'application/json' }
+            }
+          );
+
+          const candidate = res.data?.candidates?.[0];
+          const textParts = candidate?.content?.parts || [];
+          const text = textParts.map(p => p.text || '').join('').trim();
+
+          if (!text) {
+            const blockReason = res.data?.promptFeedback?.blockReason || candidate?.finishReason || 'Empty response';
+            throw new Error(`Model ${modelName} returned empty content (${blockReason})`);
+          }
+
+          cachedWorkingModel = modelName;
+          console.log(`✓ [OmniStudy AI] Success with: ${modelName} (${text.length} chars)`);
+          return text;
+        } catch (err) {
+          const status = err.response?.status || err.status;
+          const apiMsg = err.response?.data?.error?.message || err.message || 'Unknown error';
+          console.warn(`✗ ${modelName} encountered: [${status || err.code || 'ERR'}] ${apiMsg.slice(0, 180)}`);
+
+          const wrappedErr = new Error(apiMsg);
+          wrappedErr.status = status;
+          wrappedErr.code = err.code;
+          lastError = wrappedErr;
+          cachedWorkingModel = null;
+
+          if (/API_KEY_INVALID|API key not valid|API key expired/i.test(apiMsg)) {
+            if (apiKeys.length > 1) break; // Try next configured API key
+            const authErr = new Error('Invalid or expired Gemini API Key configured on server.');
+            authErr.status = 401;
+            authErr.code = 'INVALID_API_KEY';
+            throw authErr;
+          }
+
+          if ([404, 429, 503, 500, 400].includes(status) || /quota|not found|exceeded|recitation|demand|fetch failed|temporary|network|unavailable|timeout|ECONNRESET|ETIMEDOUT|Empty response/i.test(apiMsg)) {
+            if (status === 404 || /not found|no longer available/i.test(apiMsg)) {
+              deadModelsSet.add(modelName);
+            } else if (status === 429 || /quota|exceeded/i.test(apiMsg)) {
+              await new Promise(r => setTimeout(r, 1000));
+            }
+            continue;
+          }
+          throw wrappedErr;
         }
       }
+    }
 
-      // Gemini 2.5 / 3+ / -latest models support up to 65536 output tokens; older 2.0/1.5 cap at 8192
-      const maxTokens = /2\.5|3\.|pro-latest|flash-latest/i.test(modelName)
-        ? Math.min(65536, requestedMaxTokens)
-        : Math.min(8192, requestedMaxTokens);
-
-      const payload = {
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature,
-          topP: 0.9,
-          maxOutputTokens: maxTokens,
-          ...(isJson ? { responseMimeType: 'application/json' } : {})
-        }
-      };
-
-      const res = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        payload,
-        {
-          httpsAgent: ipv4HttpsAgent,
-          timeout: options.timeout || 180000,
-          headers: { 'Content-Type': 'application/json' }
-        }
-      );
-
-      const candidate = res.data?.candidates?.[0];
-      const textParts = candidate?.content?.parts || [];
-      const text = textParts.map(p => p.text || '').join('').trim();
-
-      if (!text) {
-        const blockReason = res.data?.promptFeedback?.blockReason || candidate?.finishReason || 'Empty response';
-        throw new Error(`Model ${modelName} returned empty content (${blockReason})`);
-      }
-
-      cachedWorkingModel = modelName;
-      console.log(`✓ [OmniStudy AI] Success with: ${modelName} (${text.length} chars)`);
-      return text;
-    } catch (err) {
-      const status = err.response?.status || err.status;
-      const apiMsg = err.response?.data?.error?.message || err.message || 'Unknown error';
-      console.warn(`✗ ${modelName} encountered: [${status || err.code || 'ERR'}] ${apiMsg.slice(0, 180)}`);
-
-      const wrappedErr = new Error(apiMsg);
-      wrappedErr.status = status;
-      wrappedErr.code = err.code;
-      lastError = wrappedErr;
-      cachedWorkingModel = null;
-
-      if (/API_KEY_INVALID|API key not valid|API key expired/i.test(apiMsg)) {
-        const authErr = new Error('Invalid or expired Gemini API Key configured on server.');
-        authErr.status = 401;
-        authErr.code = 'INVALID_API_KEY';
-        throw authErr;
-      }
-
-      if ([404, 429, 503, 500, 400].includes(status) || /quota|not found|exceeded|recitation|demand|fetch failed|temporary|network|unavailable|timeout|ECONNRESET|ETIMEDOUT|Empty response/i.test(apiMsg)) {
-        if (status === 404 || /not found|no longer available/i.test(apiMsg)) {
-          deadModelsSet.add(modelName);
-        } else if (status === 429 || /quota|exceeded/i.test(apiMsg)) {
-          console.log(`[OmniStudy AI] Rate limit (429) on ${modelName}. Waiting 1.8s before rotating model...`);
-          await new Promise(r => setTimeout(r, 1800));
-        }
-        continue;
-      }
-      throw wrappedErr;
+    if (pass + 1 < maxPasses) {
+      const waitMs = 2500 * (pass + 1);
+      console.log(`[OmniStudy AI] Retrying all active Gemini models after ${waitMs}ms transient backoff...`);
+      await new Promise(r => setTimeout(r, waitMs));
     }
   }
 
@@ -1686,7 +1715,8 @@ async function upgradeTrivialDiagrams(concepts = [], subject = 'General') {
     }
   });
 
-  if (needsUpgrade.length === 0) return concepts;
+  // Skip extra LLM round-trip when <= 2 diagrams are missing; validateAndHealNoteSchema fills concept-driven SVGs in 0ms
+  if (needsUpgrade.length < 3) return concepts;
 
   try {
     const batchPrompt = `Generate detailed, clean, self-contained SVG diagrams (viewBox="0 0 600 260") for these ${needsUpgrade.length} lecture concepts (${subject}).
@@ -1742,7 +1772,8 @@ export const generateNotesFromTranscript = async (
   language = 'Hinglish',
   selectedExam = 'Auto-detect',
   hasTranscriptFlag = true,
-  videoDetails = {}
+  videoDetails = {},
+  onProgress = null
 ) => {
   let chunks = [];
   let items = [];
@@ -1803,7 +1834,13 @@ export const generateNotesFromTranscript = async (
     });
 
     const allTopicHeadings = plannedTopics.map(t => `${t.heading} [${t.startTime}-${t.endTime}]`);
-    console.log(`[OmniStudy AI] ✍️ Stage 2: Synthesizing ${plannedTopics.length} non-overlapping topics in detail...`);
+    const detectedChapter = blueprint.chapter || videoTitle.replace(/[-–|:].*$/, '').trim();
+    const detectedExam = blueprint.targetExam || selectedExam;
+    console.log(`[OmniStudy AI] ✍️ Stage 2: Synthesizing ${plannedTopics.length} non-overlapping topics + PYQs in parallel...`);
+    if (onProgress) onProgress(`Synthesizing ${plannedTopics.length} detailed topics & PYQs...`);
+
+    // Start PYQ search immediately in parallel with Stage 2 so we don't wait for Stage 2 to finish first
+    const pyqPromise = searchExamPYQs(detectedChapter, detectedExam, language).catch(() => null);
 
     const groupSize = plannedTopics.length <= 6 ? 2 : 3;
     const groups = [];
@@ -1812,7 +1849,7 @@ export const generateNotesFromTranscript = async (
     }
 
     const extractedConcepts = [];
-    const concurrency = 2;
+    const concurrency = 4;
 
     for (let g = 0; g < groups.length; g += concurrency) {
       const batch = groups.slice(g, g + concurrency);
@@ -1867,7 +1904,7 @@ export const generateNotesFromTranscript = async (
       }
 
       if (g + concurrency < groups.length) {
-        await new Promise(r => setTimeout(r, 600));
+        await new Promise(r => setTimeout(r, 200));
       }
     }
 
@@ -1875,16 +1912,11 @@ export const generateNotesFromTranscript = async (
       throw new Error('Could not synthesize detailed concepts from the lecture transcript.');
     }
 
-    // Upgrade any missing/trivial SVG diagrams
+    if (onProgress) onProgress('Finalizing diagrams, Top 20 MCQs & Mind Map...');
     const upgradedConcepts = await upgradeTrivialDiagrams(extractedConcepts, blueprint.subject || selectedExam);
 
-    const detectedChapter = blueprint.chapter || videoTitle.replace(/[-–|:].*$/, '').trim();
-    const detectedExam = blueprint.targetExam || selectedExam;
-
-    // Run PYQs and Top 20 MCQs in parallel to keep generation fast
-    console.log(`[OmniStudy AI] 🎯 Stage 3: Generating PYQs & Top 20 Practice MCQs for "${detectedChapter}"...`);
     const [pyqRes, mcqRes] = await Promise.allSettled([
-      searchExamPYQs(detectedChapter, detectedExam, language),
+      pyqPromise,
       generateTop20MCQs(detectedChapter, blueprint.subject, detectedExam, upgradedConcepts, language)
     ]);
 
@@ -1982,6 +2014,11 @@ Return STRICT JSON ONLY:
 
   const allNoCapHeadings = noCapTopics.map(t => `${t.heading} [${t.startTime || '00:00'}-${t.endTime || endTimeStr}]`);
   const metadataContext = `NO YOUTUBE CAPTIONS AVAILABLE — Synthesize comprehensive, textbook-accurate classroom notes strictly grounded in the lecture syllabus below:\nLecture Title: "${videoTitle}"\nEducator: ${videoDetails.author || 'Educator'}\n${chapterListText}\nDescription:\n${cleanDescription}`;
+  const noCapChapter = noCapBlueprint.chapter || videoTitle.replace(/[-–|:].*$/, '').trim();
+  const noCapExam = noCapBlueprint.targetExam || selectedExam;
+  if (onProgress) onProgress(`Synthesizing ${noCapTopics.length} lecture concepts & PYQs...`);
+
+  const noCapPyqPromise = searchExamPYQs(noCapChapter, noCapExam, language).catch(() => null);
 
   const noCapGroups = [];
   for (let i = 0; i < noCapTopics.length; i += 3) {
@@ -1989,8 +2026,8 @@ Return STRICT JSON ONLY:
   }
 
   const noCapConcepts = [];
-  for (let g = 0; g < noCapGroups.length; g += 2) {
-    const batch = noCapGroups.slice(g, g + 2);
+  for (let g = 0; g < noCapGroups.length; g += 4) {
+    const batch = noCapGroups.slice(g, g + 4);
     const batchRes = await Promise.all(batch.map(async (groupTopics) => {
       try {
         return await synthesizeTopicGroup({
@@ -2028,8 +2065,8 @@ Return STRICT JSON ONLY:
     for (const r of batchRes) {
       if (Array.isArray(r)) noCapConcepts.push(...r);
     }
-    if (g + 2 < noCapGroups.length) {
-      await new Promise(r => setTimeout(r, 400));
+    if (g + 4 < noCapGroups.length) {
+      await new Promise(r => setTimeout(r, 200));
     }
   }
 
@@ -2037,12 +2074,11 @@ Return STRICT JSON ONLY:
     throw new Error('Could not synthesize notes from this video metadata. Please try again.');
   }
 
+  if (onProgress) onProgress('Finalizing diagrams, Top 20 MCQs & Mind Map...');
   const upgradedNoCapConcepts = await upgradeTrivialDiagrams(noCapConcepts, noCapBlueprint.subject || selectedExam);
-  const noCapChapter = noCapBlueprint.chapter || videoTitle.replace(/[-–|:].*$/, '').trim();
-  const noCapExam = noCapBlueprint.targetExam || selectedExam;
 
   const [noCapPyqRes, noCapMcqRes] = await Promise.allSettled([
-    searchExamPYQs(noCapChapter, noCapExam, language),
+    noCapPyqPromise,
     generateTop20MCQs(noCapChapter, noCapBlueprint.subject, noCapExam, upgradedNoCapConcepts, language)
   ]);
 

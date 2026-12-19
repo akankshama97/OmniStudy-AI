@@ -164,6 +164,11 @@ export function initTelegramBot() {
       }
     });
 
+    // Prevent unhandled polling/webhook errors from crashing the Express server
+    bot.catch((err) => {
+      console.warn('[OmniStudy AI Telegram Bot Handler Warning]:', err?.message || err);
+    });
+
     // Launch bot
     bot.launch()
       .then(() => {

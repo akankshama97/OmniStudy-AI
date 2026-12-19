@@ -5,7 +5,7 @@ import NotebookNotesView from './components/NotebookNotesView';
 import MultilingualChatbot from './components/MultilingualChatbot';
 import PYQFormulaHub from './components/PYQFormulaHub';
 import SavedNotesList from './components/SavedNotesList';
-import { processYouTubeVideo, translateNoteApi } from './services/api';
+import { processYouTubeVideo, translateNoteApi, checkBackendHealth } from './services/api';
 import { SAMPLE_NOTES, SAMPLE_NOTES_MAP, getSampleNote } from './services/sampleNotes';
 import { getUI, normalizeLangKey } from './utils/i18n';
 import { Sparkles, RefreshCw, AlertTriangle, X, Shield, Info, Mail, ExternalLink } from 'lucide-react';
@@ -296,6 +296,11 @@ export default function App() {
       setIsLoading(false);
     }
   };
+
+  // Silently wake up hosted backend on initial page load to avoid cold-start delays
+  useEffect(() => {
+    checkBackendHealth().catch(() => {});
+  }, []);
 
   // Handle URL query parameter from Chrome Extension or external link
   useEffect(() => {

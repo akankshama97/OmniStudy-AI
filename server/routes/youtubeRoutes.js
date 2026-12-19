@@ -1,9 +1,11 @@
 import express from 'express';
-import { processVideo, getSavedNotes, getNoteById, translateNote, clearAllNotes, deleteNote, exportNoteToPdf, updateNote } from '../controllers/youtubeController.js';
+import { processVideo, startVideoJob, getVideoJobStatus, getSavedNotes, getNoteById, translateNote, clearAllNotes, deleteNote, exportNoteToPdf, updateNote } from '../controllers/youtubeController.js';
 
 const router = express.Router();
 
 router.post('/process', processVideo);
+router.post('/start-job', startVideoJob);
+router.get('/job/:jobId', getVideoJobStatus);
 router.post('/translate', translateNote);
 router.post('/export-pdf', exportNoteToPdf);
 router.get('/notes', getSavedNotes);

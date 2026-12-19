@@ -4,6 +4,25 @@ import mongoose from 'mongoose';
 mongoose.set('bufferCommands', false);
 
 let isConnected = false;
+let reconnectTimer = null;
+
+mongoose.connection.on('connected', () => {
+  isConnected = true;
+});
+
+mongoose.connection.on('disconnected', () => {
+  isConnected = false;
+  if (!reconnectTimer) {
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectDB();
+    }, 60000);
+  }
+});
+
+mongoose.connection.on('error', (err) => {
+  console.warn(`MongoDB connection notice: ${err.message}`);
+});
 
 export const isMongoConnected = () => isConnected && mongoose.connection.readyState === 1;
 
@@ -14,7 +33,7 @@ export const connectDB = async () => {
     if (uri.includes('<') || uri.includes('>')) {
       uri = uri.replace(/<([^>]+)>/g, '$1');
     }
-    const conn = await mongoose.connect(uri, { serverSelectionTimeoutMS: 3000 });
+    const conn = await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
     isConnected = true;
     console.log(`MongoDB Connected: ${conn.connection.host}`);
     return true;
